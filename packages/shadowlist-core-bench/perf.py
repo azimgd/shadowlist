@@ -255,7 +255,7 @@ def load_runs(directory):
         screen, count = match.group(1), int(match.group(2))
         with open(path) as handle:
             record = json.load(handle)
-        # Runs recorded before the gfx fields existed read them from the .gfx next to them.
+        # Read missing gfx fields from the .gfx file next to the run.
         if record.get("platform") == "android" and "gfx_p50_ms" not in record:
             record.update(gfx_summary(path[:-len(".run.json")] + ".gfx"))
         groups.setdefault((screen, count), []).append(record)

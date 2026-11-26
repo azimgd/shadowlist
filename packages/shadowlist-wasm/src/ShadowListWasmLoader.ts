@@ -14,9 +14,9 @@ export interface ShadowListWasmModuleOptions {
 /*
  * Both optional modules load once, share in-flight attempts, and forget failed attempts.
  * A source, bytes or a compiled module, instantiates through Emscripten's instantiateWasm
- * callback, which every Emscripten version reads. Emscripten 7 no longer reads wasmBinary by
+ * callback, which every Emscripten version reads. Emscripten 7 does not read wasmBinary by
  * default and would load its own file instead. The callback has no failure result: a source
- * that fails to instantiate rejects through fail.
+ * that fails to instantiate rejects the load promise.
  */
 export class ShadowListWasmLoader<T> {
   private loading: Promise<void> | null = null;

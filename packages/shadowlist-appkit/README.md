@@ -348,7 +348,6 @@ Left out on the Mac:
 Only on the Mac, not in the UIKit or Android kits:
 
 - The swipe actions as an item's menu when the delegate gives it none.
-- The swipe actions as accessibility custom actions.
 - Move up, down, left and right accessibility actions with `reorderEnabled`.
 - Keyboard selection, type select, activation, hover, emphasis and `clickedIndex`.
 - `listView:didCorrectOffset:` and `listViewDidLayOut:` for a driven list. The Android kit has `scrollDriven` too,

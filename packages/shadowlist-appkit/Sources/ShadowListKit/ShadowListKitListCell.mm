@@ -74,7 +74,7 @@ static void ShadowListKitAddLayerMethod(Class subclass, Class base, SEL selector
  * change and when it builds the layer tree a run loop turn after a view joins a window, it
  * writes the view's rotation into the layer with setAffineTransform:, and its frame and hidden
  * state with setPosition:, setBounds: and setHidden:. For a cell without a rotation the
- * transform write is the identity, which took off the shift and the lift a drag keeps in the
+ * transform write is the identity, which would clear the shift and the lift a drag keeps in the
  * transform. A driven list moves a cell by its layer while it scrolls, and the view's frame
  * catches up later. A cell's layer is AppKit's own layer class with the identity dropped and the
  * position and hidden state the list gave kept while it places the cell by its layer, a subclass

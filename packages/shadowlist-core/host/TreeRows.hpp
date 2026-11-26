@@ -78,7 +78,7 @@ private:
   std::vector<std::uint32_t> depths_;
 
   /*
-   * HAS_CHILDREN and EXPANDED per row.
+   * TREE_ROW_HAS_CHILDREN and TREE_ROW_EXPANDED per row.
    */
   std::vector<std::uint8_t> flags_;
 };

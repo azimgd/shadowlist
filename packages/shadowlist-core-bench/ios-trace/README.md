@@ -69,7 +69,7 @@ The log lands in `../results/ios-trace/<label>.<scenario>.log` (gitignored), mar
 | `LAUNCH_ARGS` | Extra app arguments, e.g. `"-SLCount 1000 -SLLatency 0,0"` |
 | `OUT_DIR`, `LOG` | Output directory or exact log path; `LOG` takes precedence |
 | `AD` | `agent-device` executable path |
-| `FLINGS`, `BACK`, `HALF` | Step placeholders; defaults are 12, three quarters of `FLINGS`, and half of `FLINGS` |
+| `FLINGS`, `BACK` | Step placeholders; defaults are 12 and three quarters of `FLINGS` (at least 1) |
 
 For example: `LAUNCH_ARGS="-SLCount 1000" FLINGS=8 ./run.sh perf-chat my-label`.
 
@@ -89,8 +89,8 @@ repeat N <step>       run a step N times
 ad <args...>          any other agent-device command in the session (e.g. ad orientation landscape)
 ```
 
-Keep coordinates inside the screen or `agent-device` rejects the gesture. `{FLINGS}`, `{BACK}` and `{HALF}` in a step
-expand from the environment overrides above.
+Keep coordinates inside the screen or `agent-device` rejects the gesture. `{FLINGS}` and `{BACK}` in a step
+expand from the environment overrides above; `{HALF}` is half of `FLINGS`, rounded down and at least 1.
 
 ## Reading the trace
 

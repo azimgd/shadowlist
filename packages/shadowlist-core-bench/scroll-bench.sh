@@ -15,7 +15,7 @@ set -euo pipefail
 # Environment:
 #   SCREENS="Feed Chat"  RUNS=3  COUNT=1000  FLINGS=20  BACK=10
 #   LOAD_MAX=10 (wait for a 1-minute load average below it before each run)
-#   OVERSCAN=<rows> (SLOverscan, overscanRows on Feed and Chat)
+#   OVERSCAN=<rows> (SLOverscan, mountOverscanRows and mountOverscanRowsLeading on Feed and Chat)
 #   ENGINE_FLAGS=0|1 (the example's React Native feature flags, off in a stock app. 0 runs iOS with
 #     -SLEngineFlags NO. Android's switch is the build property -PshadowlistEngineFlags=false, and
 #     the script only checks it. Each run writes the state the app logged to <screen>-<run>.flags)

@@ -2,11 +2,11 @@
  * Mounted range, viewability and prefetch benchmark: the work Fabric's ShadowListMountDriver
  * does per scroll, over a deterministic trace.
  *
- * The trace is the same as the JS engine benchmark it replaced used: a 390x844 viewport, row
+ * The trace uses a 390x844 viewport, row
  * heights 48 to 239 from mulberry32 seeded with the row count, the core's window one viewport
  * past each side, a section header every 20 rows, one viewability config at 50 percent, prefetch
  * 10 rows around the mounted ones and 1,369 frames of drags, flings and a jump to the middle.
- * The trace checksum covers the trace's ranges and matches the JS trace's. The output checksum
+ * The trace checksum covers the trace's ranges. The output checksum
  * covers every event the driver and trackers emit, from an untimed run, and tells whether two
  * builds produce the same events over the same trace.
  *
@@ -55,7 +55,7 @@ struct Trace {
 };
 
 /*
- * mulberry32, bit for bit like the JS one.
+ * mulberry32.
  */
 struct Mulberry32 {
   std::uint32_t state;

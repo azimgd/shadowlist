@@ -832,7 +832,7 @@ inline void rest(SimHost& host) {
 /*
  * Apply a data change while the host is idle and check that the first row on screen stays put
  * once the correction lands. Rows removed by the change fall through to the next visible one.
- * expectBottom asks for the list to end at the bottom instead, like followAppends.
+ * followAppends keeps an inverted list at the bottom when rows are appended there.
  * A finger that moved the view on the way, see HostFaults, takes the row along by its travel.
  */
 inline void changeAndHold(SimHost& host, const std::vector<std::string>& nextKeys, const std::string& what) {

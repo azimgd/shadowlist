@@ -710,7 +710,8 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
 }
 
 /*
- * The core's stepRow from the lead. A step of numberOfColumns stays in the lead's column.
+ * The core's stepRow from the lead. In a span-one grid, a step of numberOfColumns stays in the
+ * lead's column.
  */
 - (NSInteger)rowStepping:(NSInteger)step
 {
@@ -779,8 +780,8 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
 }
 
 /*
- * An arrow key along the axis steps a row, a grid's row of columns. Across the axis it steps
- * through a grid's columns.
+ * With row spans, an arrow key selects a neighbor by its frame. Otherwise, along the axis it
+ * steps a row of columns, and across the axis it steps through a grid's columns.
  */
 - (void)moveVertically:(BOOL)vertical by:(NSInteger)direction extending:(BOOL)extending
 {

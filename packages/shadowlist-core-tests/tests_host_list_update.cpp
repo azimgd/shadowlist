@@ -62,7 +62,7 @@ TEST(list_driver_appends_inserts_named_past_the_end) {
 using Keys = std::vector<std::string>;
 
 /*
- * ShadowListKitListView.applyRowKeys on Android finds the same splice with commonPrefix and commonSuffix
+ * ShadowListKitListData.keySplice on Android finds the same splice
  * over its own key list. These are the cases it has to match.
  */
 TEST(key_splice_finds_the_changed_middle) {

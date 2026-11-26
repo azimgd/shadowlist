@@ -71,7 +71,7 @@ describe('initialMountedRange', () => {
   });
 
   /*
-   * initialMountedRange is public. Old callers passing four arguments must not get a NaN
+   * initialMountedRange is public. Callers passing four arguments must not get a NaN
    * range, which mounts nothing.
    */
   it('falls back to the default overscan when the caller omits it', () => {
@@ -92,7 +92,7 @@ describe('initialMountedRange', () => {
 
 describe('shouldReseedFromOffsetIndex', () => {
   /*
-   * This left a chat blank. The target arrives one render after mount, and without a
+   * The target arrives one render after mount, and without a
    * rebuild the screen sits on rows React never rendered.
    */
   it('reseeds when a target arrives after mount', () => {
