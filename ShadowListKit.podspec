@@ -18,9 +18,10 @@ Pod::Spec.new do |s|
   s.source_files = "packages/shadowlist-core/**/*.{hpp,cpp}"
   s.project_header_files = "packages/shadowlist-core/**/*.hpp"
 
-  s.ios.source_files = "packages/shadowlist-uikit/Sources/ShadowListKit/**/*.{h,mm}"
+  s.ios.source_files = ["packages/shadowlist-uikit/Sources/ShadowListKit/**/*.mm",
+                        "packages/shadowlist-uikit/Sources/ShadowListKit/include/**/*.h"]
   s.ios.public_header_files = "packages/shadowlist-uikit/Sources/ShadowListKit/include/ShadowListKit/*.h"
-  s.ios.project_header_files = "packages/shadowlist-uikit/Sources/ShadowListKit/Internal/*.h"
+  s.ios.preserve_paths = "packages/shadowlist-uikit/Sources/ShadowListKit/Internal/*.h"
   s.ios.frameworks = "UIKit", "CoreText"
 
   s.osx.source_files = "packages/shadowlist-appkit/Sources/ShadowListKit/**/*.{h,mm}"

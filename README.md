@@ -142,7 +142,7 @@ See more: [ShadowListKit for Android](packages/shadowlist-android/README.md)
 ## Web
 
 [`shadowlist-wasm`](packages/shadowlist-wasm) is a custom element, `<shadowlist-kit-list-view>`, on the core compiled
-to WebAssembly. It has the same data source as the native kits. Build it with `./build.sh` and Emscripten.
+to WebAssembly. It has the same data source as the native kits. Build it with `packages/shadowlist-wasm/build.sh` and Emscripten.
 
 ```ts
 await loadShadowListKit();
@@ -228,7 +228,7 @@ each JS target runs the yarn script of the same name there.
 | `make docs-check` | Checks README links, headings, compact tables, requirements and examples |
 | `make check` | Lint, format check, typecheck, README check and jest |
 
-The core tests in `packages/shadowlist-core-tests` read their environment. A variable they do not know, or a value
+The core tests in `packages/shadowlist-core-tests` read their environment. An `SLT_` variable they do not know, or a value
 they cannot read, stops the run with a message and exit status 2 before any test runs.
 
 | Variable | What it does |
@@ -240,7 +240,7 @@ they cannot read, stops the run with a message and exit status 2 before any test
 | `SLT_FUZZ_FIRST_SEED=<seed>` | Starts at that seed, in place of 1 |
 | `SLT_FUZZ_DEFAULT_MIX=1` | Keeps a campaign to the tests, actions and checks of a default run |
 
-The fuzz tests are the ones named `fuzz_`: `tests_fuzz.cpp`, `tests_fuzz_axis.cpp` and `tests_fuzz_faults.cpp` for the
+The fuzz tests are the ones named `fuzz_`: `tests_fuzz.cpp`, `tests_fuzz_axis.cpp`, `tests_fuzz_faults.cpp` and `tests_fuzz_spans.cpp` for the
 core, `tests_host_fuzz.cpp` and `tests_host_mount_driver.cpp` for the host layer, and one each in
 `tests_host_selection.cpp`, `tests_host_swipe.cpp`, `tests_host_drag_board.cpp` and `tests_host_row_keys.cpp`. A seed is the same episode on every platform.
 

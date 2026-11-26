@@ -232,8 +232,7 @@ for (const { file, text, what } of required) {
 
 /*
  * Standalone exported examples compile in memory with the example tsconfig's dependency
- * resolution. Short JSX fragments read the app's variables. Their complete linked screens run in
- * yarn typecheck.
+ * resolution. Short JSX fragments read the app's variables.
  */
 const examples = new Map();
 if (EXAMPLES_TSCONFIG) {

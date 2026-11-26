@@ -86,8 +86,8 @@ inline double scrollCommandIndexToDouble(std::size_t index) {
 /*
  * The [SL] debug log prints on every pass. It is off unless the build defines
  * SHADOWLIST_DEBUG_LOG=1. Each host has a switch: SHADOWLIST_DEBUG_LOG=1 pod install for
- * the Fabric pod, -DSHADOWLIST_DEBUG_LOG=1 for the CMake builds (the Fabric Android library
- * and the core tests), -PshadowlistDebugLog for ShadowListKit on Android, a
+ * the Fabric pod, -DSHADOWLIST_DEBUG_LOG=1 for the Fabric Android CMake build,
+ * -PshadowlistDebugLog for ShadowListKit on Android, a
  * GCC_PREPROCESSOR_DEFINITIONS entry for ShadowListKit on iOS and SHADOWLIST_DEBUG_LOG=1 ./build.sh
  * for ShadowListKit on the web.
  */
@@ -117,7 +117,11 @@ inline double scrollCommandIndexToDouble(std::size_t index) {
 #include <android/log.h>
 #define SHADOWLIST_LOG(...) __android_log_print(ANDROID_LOG_INFO, "SL", __VA_ARGS__)
 #else
-#define SHADOWLIST_LOG(...) do { printf("[SL] " __VA_ARGS__); printf("\n"); } while (0)
+#define SHADOWLIST_LOG(...)                                                                                            \
+  do {                                                                                                                 \
+    printf("[SL] " __VA_ARGS__);                                                                                       \
+    printf("\n");                                                                                                      \
+  } while (0)
 #endif
 #else
 #define SHADOWLIST_LOG(...) ((void)0)
