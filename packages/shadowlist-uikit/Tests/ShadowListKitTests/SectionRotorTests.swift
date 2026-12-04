@@ -104,6 +104,101 @@ final class SectionRotorTests: XCTestCase {
     return (list, host(list, size: CGSize(width: 200, height: 100)))
   }
 
+  private final class IndexedSource: Source {
+    var indexTitles = ["A", "B", "C"]
+    func sectionIndexTitles(for listView: ShadowListKitListView) -> [String]? {
+      indexTitles
+    }
+  }
+
+  func testIndexKeepsItsDrawingWhenOnlyTheScrollOriginChanges() throws {
+    let source = IndexedSource()
+    let (list, window) = fixture(source)
+    defer { window.isHidden = true }
+    let index = try XCTUnwrap(list.subviews.first { $0.accessibilityLabel == "Section index" })
+    index.layer.displayIfNeeded()
+    let oldY = index.frame.minY
+    list.contentOffset.y += 30
+    list.layoutIfNeeded()
+    XCTAssertGreaterThan(index.frame.minY, oldY)
+    XCTAssertFalse(index.layer.needsDisplay())
+
+    source.indexTitles = ["First", "Second", "Third"]
+    list.reloadData()
+    XCTAssertTrue(index.layer.needsDisplay())
+    index.layer.displayIfNeeded()
+    list.bounds.size.height += 20
+    list.setNeedsLayout()
+    list.layoutIfNeeded()
+    XCTAssertTrue(index.layer.needsDisplay())
+    index.layer.displayIfNeeded()
+    index.tintColor = .purple
+    XCTAssertTrue(index.layer.needsDisplay())
+    index.layer.displayIfNeeded()
+    let otherStyle: UIUserInterfaceStyle = index.traitCollection.userInterfaceStyle == .dark ? .light : .dark
+    index.traitCollectionDidChange(UITraitCollection(userInterfaceStyle: otherStyle))
+    XCTAssertTrue(index.layer.needsDisplay())
+  }
+
+  func testIndexIsAdjustableAfterTheFooterAndMovesToItsSection() throws {
+    let source = IndexedSource()
+    let (list, window) = fixture(source)
+    defer { window.isHidden = true }
+    let footer = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 24))
+    list.footerView = footer
+    let last = list.accessibilityElementCount() - 1
+    let rail = try XCTUnwrap(list.accessibilityElement(at: last) as? UIView)
+    XCTAssertEqual(rail.accessibilityLabel, "Section index")
+    XCTAssertEqual(list.index(ofAccessibilityElement: rail), last)
+    XCTAssertTrue(list.accessibilityElement(at: last - 1) as? UIView === footer)
+    XCTAssertEqual(list.index(ofAccessibilityElement: footer), last - 1)
+    rail.accessibilityIncrement()
+    XCTAssertEqual(rail.accessibilityValue, "A")
+    rail.accessibilityIncrement()
+    XCTAssertEqual(rail.accessibilityValue, "B")
+    XCTAssertGreaterThan(list.contentOffset.y, 200)
+    rail.accessibilityDecrement()
+    XCTAssertEqual(rail.accessibilityValue, "A")
+    source.indexTitles = ["X", "Y"]
+    list.reloadData()
+    XCTAssertNil(rail.accessibilityValue)
+    rail.accessibilityDecrement()
+    XCTAssertEqual(rail.accessibilityValue, "X")
+  }
+
+  func testTappingTheSameIndexTitleAgainAfterScrollingAway() throws {
+    final class CenterTouch: UITouch {
+      override func location(in view: UIView?) -> CGPoint {
+        guard let view else { return .zero }
+        return CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+      }
+    }
+
+    let source = IndexedSource()
+    let (list, window) = fixture(source)
+    defer { withExtendedLifetime(source) { window.isHidden = true } }
+    let rail = try XCTUnwrap(list.subviews.first { $0.accessibilityLabel == "Section index" })
+    func tapMiddleTitle() {
+      let touch = CenterTouch()
+      rail.touchesBegan([touch], with: nil)
+      rail.touchesEnded([touch], with: nil)
+      list.layoutIfNeeded()
+    }
+
+    tapMiddleTitle()
+    XCTAssertEqual(rail.accessibilityValue, "B")
+    let sectionOffset = list.contentOffset.y
+    XCTAssertGreaterThan(sectionOffset, 200)
+    list.contentOffset.y = 0
+    list.layoutIfNeeded()
+    XCTAssertEqual(rail.accessibilityValue, "B")
+    tapMiddleTitle()
+    XCTAssertEqual(list.contentOffset.y, sectionOffset, accuracy: 0.5)
+    rail.accessibilityIncrement()
+    XCTAssertEqual(rail.accessibilityValue, "C")
+    XCTAssertGreaterThan(list.contentOffset.y, sectionOffset)
+  }
+
   private func rotor(_ list: ShadowListKitListView) throws -> UIAccessibilityCustomRotor {
     try XCTUnwrap(list.accessibilityCustomRotors?.first { $0.systemRotorType == .heading })
   }

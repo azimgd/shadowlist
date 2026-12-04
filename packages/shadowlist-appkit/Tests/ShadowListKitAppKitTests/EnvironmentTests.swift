@@ -69,14 +69,18 @@ final class EnvironmentTests: XCTestCase {
     let anchor = list.visibleRange.location
     let y = try XCTUnwrap(harness.screenY(ofItem: anchor))
     let height = list.rectForItem(at: anchor).height
+    // The same share of the row stays above the viewport as it grows taller.
+    func held() -> CGFloat {
+      y * list.rectForItem(at: anchor).height / height
+    }
     for width: CGFloat in [300, 260, 220, 200] {
       harness.resize(width: width)
-      XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: anchor)), y, accuracy: 0.5, "width \(width)")
+      XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: anchor)), held(), accuracy: 0.5, "width \(width)")
     }
     XCTAssertGreaterThan(list.rectForItem(at: anchor).height, height)
     XCTAssertEqual(try XCTUnwrap(list.cellForItem(at: anchor)).frame.width, 200)
     list.viewDidEndLiveResize()
     harness.layout()
-    XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: anchor)), y, accuracy: 0.5)
+    XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: anchor)), held(), accuracy: 0.5)
   }
 }

@@ -1,4 +1,5 @@
 #import "ShadowListView.h"
+#import "ShadowListCellView.h"
 #import "ShadowListView+Private.h"
 
 #include <algorithm>
@@ -88,6 +89,7 @@ static inline void SLSetHidden(RCTUIView *view, BOOL hidden)
 - (void)applyStickySectionHeaders
 {
   if (!_sectionHeaderOverlay) {
+    [self setPinnedRow:nil];
     return;
   }
 
@@ -97,6 +99,7 @@ static inline void SLSetHidden(RCTUIView *view, BOOL hidden)
     _stickyOffsets.data(), _stickySizes.data(), _stickyIndices.empty() ? 0 : count, axisOffset);
   if (!overlay.visible) {
     SLSetHidden(_sectionHeaderOverlay, YES);
+    [self setPinnedRow:nil];
     return;
   }
 
@@ -106,6 +109,60 @@ static inline void SLSetHidden(RCTUIView *view, BOOL hidden)
   if (_overlayOrderDirty) {
     _overlayOrderDirty = NO;
     SLRaiseSubview(_contentView, _sectionHeaderOverlay, 2.0);
+  }
+
+  // An overlay that renders nothing covers no row.
+  CGSize overlaySize = _sectionHeaderOverlay.bounds.size;
+  BOOL drawsCopy = (_horizontal ? overlaySize.width : overlaySize.height) > 0.0;
+  [self setPinnedRow:drawsCopy ? [self findPinnedRow:axisOffset] : nil];
+}
+
+/*
+ * The mounted row of the section header the overlay is pinned for, or nil. That header starts
+ * at or before the scroll offset, so the overlay sits over its row or the row is off screen.
+ */
+- (ShadowListCellView *)findPinnedRow:(CGFloat)axisOffset
+{
+  std::size_t count = std::min({_stickyIndices.size(), _stickyOffsets.size(), _stickySizes.size()});
+  const double *offsets = _stickyOffsets.data();
+  // The overlay clamps a negative offset the same way.
+  std::size_t position = azimgd::shadowlist::pinnedSectionIndex(
+    count, std::max<double>(axisOffset, 0.0), [offsets](std::size_t at) { return offsets[at]; });
+  if (position == azimgd::shadowlist::UNDEFINED_INDEX) {
+    return nil;
+  }
+  NSInteger rowIndex = _stickyIndices[position];
+  ShadowListCellView *pinned = _pinnedRow;
+  if (pinned && pinned.superview == _contentView && [self indexOfCellView:pinned] == rowIndex) {
+    return pinned;
+  }
+  for (RCTUIView *subview in _contentView.subviews) {
+    if ([subview isKindOfClass:[ShadowListCellView class]] && [self indexOfCellView:subview] == rowIndex) {
+      return (ShadowListCellView *)subview;
+    }
+  }
+  return nil;
+}
+
+- (void)setPinnedRow:(ShadowListCellView *)row
+{
+  ShadowListCellView *pinned = _pinnedRow;
+  if (row == pinned) {
+    return;
+  }
+  pinned.underPinnedCopy = NO;
+  _pinnedRow = row;
+  row.underPinnedCopy = YES;
+}
+
+/*
+ * A row or template is leaving the list. A row hidden under the overlay is shown again before
+ * it goes, and so is the row under an overlay that goes.
+ */
+- (void)stickyViewWillUnmount:(RCTUIView *)view
+{
+  if (view == _pinnedRow || view == _sectionHeaderOverlay) {
+    [self setPinnedRow:nil];
   }
 }
 

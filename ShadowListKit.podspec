@@ -27,6 +27,9 @@ Pod::Spec.new do |s|
   s.osx.source_files = "packages/shadowlist-appkit/Sources/ShadowListKit/**/*.{h,mm}"
   s.osx.public_header_files = "packages/shadowlist-appkit/Sources/ShadowListKit/include/ShadowListKit/*.h"
   s.osx.project_header_files = "packages/shadowlist-appkit/Sources/ShadowListKit/Internal/*.h"
+  # The links above point into the UIKit kit. CocoaPods deletes every file a platform's patterns
+  # leave out, so a Mac install keeps the files the links point at.
+  s.osx.preserve_paths = "packages/shadowlist-uikit/Sources/ShadowListKit/**/*.{h,mm}"
   s.osx.frameworks = "AppKit", "CoreText", "QuartzCore"
 
   s.libraries    = "c++"

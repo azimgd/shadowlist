@@ -60,6 +60,16 @@ void ShadowListKitPlace(UIView *view, CGRect frame)
   BOOL _hasWrittenOffset;
 
   UIRefreshControl *_refresh;
+
+  /*
+   * The header, footer and empty views the list sized with sizeThatFits:, each with the cross
+   * size it was fitted to in x and the size along the axis it got in y. A view given a frame by
+   * its owner is not here. A layout the list was asked for fits them again (_fitsTemplates), and
+   * a pass that only follows the scroll reads the size kept here.
+   */
+  NSMapTable<UIView *, NSValue *> *_fittedTemplates;
+  BOOL _templatesNeedFit;
+  BOOL _fitsTemplates;
 }
 #pragma clang diagnostic pop
 
@@ -92,6 +102,8 @@ void ShadowListKitPlace(UIView *view, CGRect frame)
   [super setDelegate:(id<UIScrollViewDelegate>)_proxy];
   _cellClasses = [NSMutableDictionary new];
   _reusePool = [NSMutableDictionary new];
+  _fittedTemplates = [NSMapTable weakToStrongObjectsMapTable];
+  _templatesNeedFit = YES;
   _changes = [[ShadowListKitChangeAnimator alloc] initWithList:self];
   _itemAnimator = [ShadowListKitDefaultItemAnimator new];
   _numberOfColumns = 1;
@@ -738,6 +750,15 @@ void ShadowListKitPlace(UIView *view, CGRect frame)
   [cell.layer removeAllAnimations];
   cell.alpha = 1;
   cell.transform = CGAffineTransformIdentity;
+  // A cell recycled while pinned or lifted would show the next row over its neighbors.
+  CALayer *layer = cell.layer;
+  if (layer.zPosition != 0 || layer.shadowOpacity != 0) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.zPosition = 0;
+    layer.shadowOpacity = 0;
+    [CATransaction commit];
+  }
 }
 
 - (void)placeCell:(ShadowListKitListCell *)cell frame:(CGRect)frame
@@ -752,9 +773,20 @@ void ShadowListKitPlace(UIView *view, CGRect frame)
 
 #pragma mark - Layout
 
+/*
+ * A header or footer that changed size is fitted again in the layout its owner asks for.
+ */
+- (void)setNeedsLayout
+{
+  _templatesNeedFit = YES;
+  [super setNeedsLayout];
+}
+
 - (void)layoutSubviews
 {
   _inLayout = YES;
+  _fitsTemplates = _templatesNeedFit;
+  _templatesNeedFit = NO;
   [super layoutSubviews];
   [self layoutPass];
   _inLayout = NO;
@@ -779,11 +811,24 @@ void ShadowListKitPlace(UIView *view, CGRect frame)
   }
   CGSize size = view.frame.size;
   CGFloat along = _horizontal ? size.width : size.height;
-  if (along > 0) {
+  NSValue *fitted = [_fittedTemplates objectForKey:view];
+  if (fitted) {
+    // The list placed the view at its fitted size, on device pixels. Any other frame is its owner's.
+    CGPoint last = fitted.CGPointValue;
+    if (along > 0 && std::fabs(along - last.y) >= 1) {
+      [_fittedTemplates removeObjectForKey:view];
+      return along;
+    }
+    if (!_fitsTemplates && cross == last.x) {
+      return last.y;
+    }
+  } else if (along > 0) {
     return along;
   }
   CGSize fits = [view sizeThatFits:_horizontal ? CGSizeMake(CGFLOAT_MAX, cross) : CGSizeMake(cross, CGFLOAT_MAX)];
-  return _horizontal ? fits.width : fits.height;
+  CGFloat fit = _horizontal ? fits.width : fits.height;
+  [_fittedTemplates setObject:[NSValue valueWithCGPoint:CGPointMake(cross, fit)] forKey:view];
+  return fit;
 }
 
 - (void)applyContentSize:(CGFloat)along

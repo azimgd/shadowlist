@@ -52,6 +52,7 @@ static const NSTimeInterval SL_PAGE_ANNOUNCEMENT_MAX_WAIT = 0.3;
     return NO;
   }
   [self stopMomentum];
+  [self giveUpAnimatedCommand];
   _scrollSync.momentumStopped();
   // The page scroll is the user's, like a drag. The core follows it.
   _scrollView.contentOffset =

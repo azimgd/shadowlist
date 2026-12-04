@@ -58,6 +58,7 @@ public class ShadowListCellViewManager
     return MapBuilder.<String, Object>builder()
       .put(ShadowListActionEvent.SWIPE_ACTION, MapBuilder.of("registrationName", "onSwipeAction"))
       .put(ShadowListActionEvent.CONTEXT_MENU_ACTION, MapBuilder.of("registrationName", "onContextMenuAction"))
+      .put(ShadowListActionEvent.CONTEXT_MENU_WILL_SHOW, MapBuilder.of("registrationName", "onContextMenuWillShow"))
       .build();
   }
 
@@ -85,6 +86,8 @@ public class ShadowListCellViewManager
       return null;
     }
     prepared.resetForRecycle();
+    // The base class clears the label tag but leaves the description the label set.
+    prepared.setContentDescription(null);
     BackgroundStyleApplicator.reset(prepared);
     return prepared;
   }

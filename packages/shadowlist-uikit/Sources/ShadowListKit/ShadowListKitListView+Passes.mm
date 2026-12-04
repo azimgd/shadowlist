@@ -6,9 +6,11 @@
 
 #include <shadowlist-core/host/StickyLayout.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -82,9 +84,24 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
 - (__kindof ShadowListKitListCell *)dequeueReusableCellWithIdentifier:(NSString *)identifier
 {
   NSMutableArray<ShadowListKitListCell *> *pool = _reusePool[identifier];
-  ShadowListKitListCell *cell = pool.lastObject;
+  NSUInteger selected = pool.count > 0 ? pool.count - 1 : NSNotFound;
+  if (_dequeueRow && selected != NSNotFound) {
+    // Keep nearby pooled rows for a reversal; prefer an exact row match when available.
+    auto distance = [&](NSUInteger at) { return std::abs(pool[at].recycledRow - (NSInteger)*_dequeueRow); };
+    for (NSUInteger at = 0; at < pool.count; ++at) {
+      if (distance(at) == 0) {
+        selected = at;
+        break;
+      }
+      if (distance(at) > distance(selected)) {
+        selected = at;
+      }
+    }
+  }
+  ShadowListKitListCell *cell = selected != NSNotFound ? pool[selected] : nil;
   if (cell) {
-    [pool removeLastObject];
+    [pool removeObjectAtIndex:selected];
+    [[self cellContainer] addSubview:cell];
     [cell prepareForReuse];
     return cell;
   }
@@ -106,6 +123,7 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
   [self clearCellForReuse:cell];
   [self setCell:cell hidden:YES];
   cell.index = NSNotFound;
+  cell.recycledRow = cell.row;
   cell.row = NSNotFound;
   cell.separatorLayer.hidden = YES;
   if (cell.isHighlighted) {
@@ -126,6 +144,7 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
     pool = [NSMutableArray new];
     _reusePool[cell.reuseIdentifier] = pool;
   }
+  [cell removeFromSuperview];
   [pool addObject:cell];
 }
 
@@ -136,6 +155,7 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
 {
   RowPlace place = _sections.placeOfRow((std::size_t)row);
   ShadowListKitListCell *cell = nil;
+  auto previousRequest = std::exchange(_dequeueRow, (std::size_t)row);
   switch (place.kind) {
     case RowKind::Item:
       cell = [_dataSource listView:self cellForItemAtIndex:(NSInteger)place.item];
@@ -145,6 +165,7 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
       cell = [self sectionCellAtSection:(NSInteger)place.section footer:place.kind == RowKind::Footer];
       break;
   }
+  _dequeueRow = previousRequest;
   ShadowListKitView *container = [self cellContainer];
   if (cell.superview != container) {
     [container addSubview:cell];
@@ -1072,6 +1093,16 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
 {
   ++_mountPasses;
   NSUInteger generation = ++_mountGeneration;
+  std::vector<std::size_t> rows;
+  auto keep = [&](std::size_t index) {
+    rows.push_back(index);
+    if (index < _driver.getKeyCount()) {
+      auto found = _mounted.find(_driver.getKeyAt(index));
+      if (found != _mounted.end() && found->second.mountGeneration != 0) {
+        found->second.mountGeneration = generation;
+      }
+    }
+  };
   for (std::size_t index = plan.low; plan.low != UNDEFINED_INDEX && index <= plan.high; ++index) {
     if (!_driver.shouldMount(plan, index)) {
       continue;
@@ -1079,19 +1110,19 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
     // A row outside low through high mounts only when its cell is mounted already.
     BOOL inside = low != UNDEFINED_INDEX && index >= low && index <= high;
     if (inside || (index < _driver.getKeyCount() && _mounted.count(_driver.getKeyAt(index)) > 0)) {
-      [self mountRow:index generation:generation];
+      keep(index);
     }
   }
   if (plan.sticky != UNDEFINED_INDEX) {
-    [self mountRow:plan.sticky generation:generation];
+    keep(plan.sticky);
   }
   for (std::size_t index : _driver.getPersistentIndices()) {
-    [self mountRow:index generation:generation];
+    keep(index);
   }
   // The held row stays mounted wherever the finger or the mouse takes it.
   std::size_t held = _driver.getHeldIndex();
   if (held != UNDEFINED_INDEX) {
-    [self mountRow:held generation:generation];
+    keep(held);
   }
   // Cells the plan left out keep their rows while those lie between keepStart and keepEnd.
   if (keepEnd > keepStart) {
@@ -1113,10 +1144,23 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
       }
     }
     for (std::size_t row : kept) {
-      [self mountRow:row generation:generation];
+      keep(row);
     }
   }
-  [self recycleStaleCells:generation];
+  // The keys of the rows to keep, copied once. A callback of the pass may change the driver's keys.
+  std::unordered_set<std::string> keys;
+  keys.reserve(rows.size());
+  for (std::size_t row : rows) {
+    if (row < _driver.getKeyCount()) {
+      keys.insert(_driver.getKeyAt(row));
+    }
+  }
+  // Return outgoing cells before incoming rows ask the data source for replacements.
+  [self recycleStaleCells:generation keepingKeys:keys itemsOnly:YES];
+  for (std::size_t row : rows) {
+    [self mountRow:row generation:generation];
+  }
+  [self recycleStaleCells:generation keepingKeys:keys itemsOnly:NO];
 }
 
 - (void)mountRow:(std::size_t)index generation:(NSUInteger)generation
@@ -1158,18 +1202,61 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
 }
 
 - (void)recycleStaleCells:(NSUInteger)generation
+              keepingKeys:(const std::unordered_set<std::string>&)keys
+                itemsOnly:(BOOL)itemsOnly
 {
   for (auto entry = _mounted.begin(); entry != _mounted.end();) {
-    if (entry->second.mountGeneration != generation) {
-      // A cell measured ahead keeps its configuration until its row comes into view.
-      if (entry->second.mountGeneration == 0 && [self keptAfterMeasure:entry->second key:entry->first]) {
-        ++entry;
-        continue;
-      }
-      // A deleted row's cell fades out first, then goes back to the pool. One swiped out does not.
-      if ([self isSwipedOutCell:entry->second] || ![_changes fadeOutKey:entry->first cell:entry->second]) {
-        [self recycleCell:entry->second];
-      }
+    BOOL retained = keys.count(entry->first) > 0;
+    // Keep outgoing headers and deleted cells until replacements mount.
+    if (itemsOnly && (entry->second.index == NSNotFound || _driver.indexOfKey(entry->first) == UNDEFINED_INDEX)) {
+      retained = YES;
+    }
+    if (
+      !retained && entry->second.mountGeneration != generation &&
+      [self releaseStaleCell:entry->second key:entry->first]) {
+      entry = _mounted.erase(entry);
+    } else {
+      ++entry;
+    }
+  }
+}
+
+/*
+ * Let go of a cell no row wants. Returns whether it left its key: a cell measured ahead keeps
+ * its configuration until its row comes into view.
+ */
+- (BOOL)releaseStaleCell:(ShadowListKitListCell *)cell key:(const std::string&)key
+{
+  if (cell.mountGeneration == 0 && [self keptAfterMeasure:cell key:key]) {
+    return NO;
+  }
+  // A deleted row's cell fades out first, then goes back to the pool. One swiped out does not.
+  if ([self isSwipedOutCell:cell] || ![_changes fadeOutKey:key cell:cell]) {
+    [self recycleCell:cell];
+  }
+  return YES;
+}
+
+/*
+ * Measurement allocates cells before mountPlan can recycle the old viewport. Return the item
+ * cells of rows outside the measured range first, which a mount pass would not keep either.
+ * Persistent rows, the held row, the pinned row, headers and deleted rows stay. Rows are told
+ * by index, with no key compared.
+ */
+- (void)recycleCellsOutsideMeasuredRange
+{
+  std::optional<MountedRange> measured = _driver.getMeasuredRange();
+  if (!measured) {
+    return;
+  }
+  std::vector<std::size_t> persistent = _driver.getPersistentIndices();
+  std::size_t held = _driver.getHeldIndex();
+  std::size_t sticky = _driver.activeStickyIndex([self offset]);
+  for (auto entry = _mounted.begin(); entry != _mounted.end();) {
+    std::size_t index = entry->second.index == NSNotFound ? UNDEFINED_INDEX : _driver.indexOfKey(entry->first);
+    BOOL retained = index == UNDEFINED_INDEX || (index >= measured->low && index <= measured->high) || index == held ||
+                    index == sticky || std::binary_search(persistent.begin(), persistent.end(), index);
+    if (!retained && [self releaseStaleCell:entry->second key:entry->first]) {
       entry = _mounted.erase(entry);
     } else {
       ++entry;
@@ -1282,6 +1369,7 @@ static const float SHADOWLIST_KIT_VIEWABILITY_FRAME_RATE = 60;
   if (mounted != _mounted.end()) {
     cell = mounted->second;
   } else {
+    [self recycleCellsOutsideMeasuredRange];
     cell = [self makeCellAtRow:row];
     cell.mountGeneration = 0;
     _mounted.emplace(key, cell);

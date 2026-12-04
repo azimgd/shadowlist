@@ -17,6 +17,7 @@ static const CGFloat SHADOWLIST_KIT_SECTION_INDEX_TITLE_PADDING = 1;
     _titles = @[];
     _selected = NSNotFound;
     self.backgroundColor = UIColor.clearColor;
+    self.contentMode = UIViewContentModeRedraw;
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = @"Section index";
     self.accessibilityTraits = UIAccessibilityTraitAdjustable;
@@ -34,8 +35,27 @@ static const CGFloat SHADOWLIST_KIT_SECTION_INDEX_TITLE_PADDING = 1;
   if ([titles isEqualToArray:_titles]) {
     return;
   }
+  NSString *previousTitle = self.accessibilityValue;
   _titles = [titles copy];
+  _selected = previousTitle ? (NSInteger)[_titles indexOfObject:previousTitle] : NSNotFound;
+  self.accessibilityValue = _selected == NSNotFound ? nil : previousTitle;
   [self setNeedsDisplay];
+}
+
+- (void)tintColorDidChange
+{
+  [super tintColorDidChange];
+  [self setNeedsDisplay];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection
+{
+  [super traitCollectionDidChange:previousTraitCollection];
+  if (
+    [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection] ||
+    self.traitCollection.displayScale != previousTraitCollection.displayScale) {
+    [self setNeedsDisplay];
+  }
 }
 
 - (UIFont *)titleFont
@@ -97,10 +117,16 @@ static const CGFloat SHADOWLIST_KIT_SECTION_INDEX_TITLE_PADDING = 1;
     return;
   }
   NSInteger index = (NSInteger)sectionIndexTitleAt(y, self.bounds.size.height, _titles.count, [self titleScale]);
-  if (index == _selected) {
+  [self selectIndex:index];
+}
+
+- (void)selectIndex:(NSInteger)index
+{
+  if (index == _selected || index < 0 || (NSUInteger)index >= _titles.count) {
     return;
   }
   _selected = index;
+  self.accessibilityValue = _titles[index];
   [[UISelectionFeedbackGenerator new] selectionChanged];
   if (_onSelect) {
     _onSelect(index);
@@ -118,14 +144,14 @@ static const CGFloat SHADOWLIST_KIT_SECTION_INDEX_TITLE_PADDING = 1;
   [self selectAtY:[touches.anyObject locationInView:self].y];
 }
 
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+- (void)accessibilityIncrement
 {
-  _selected = NSNotFound;
+  [self selectIndex:_selected == NSNotFound ? 0 : _selected + 1];
 }
 
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+- (void)accessibilityDecrement
 {
-  _selected = NSNotFound;
+  [self selectIndex:_selected == NSNotFound ? 0 : _selected - 1];
 }
 
 @end

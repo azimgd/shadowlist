@@ -24,6 +24,7 @@ import ShadowListTemplateView from './ShadowListTemplateViewNativeComponent';
 import { useShadowListDefaults } from './ShadowListDefaults';
 import type {
   ScrollEvent,
+  Separators,
   ShadowListProps,
   ShadowListCommands,
   ViewabilityConfigCallbackPair,
@@ -82,6 +83,11 @@ export { initialMountedRange, type MountedRange } from './virtualizer';
  */
 const EMPTY_STRINGS: ReadonlyArray<string> = [];
 const EMPTY_NUMBERS: ReadonlyArray<number> = [];
+const NO_SEPARATORS: Separators = {
+  highlight: () => {},
+  unhighlight: () => {},
+  updateProps: () => {},
+};
 
 /*
  * Default extra rows on each side of the mounted rows that prefetchDataSource hears about.
@@ -280,13 +286,6 @@ function ShadowListBaseInner<ItemT>(
     (scrollIndexProp == null ? undefined : int32Of(scrollIndexProp, -1)) ??
     (initialIndex != null && initialIndex >= 0 ? initialIndex : -2);
 
-  const handleRefresh = useCallback(() => {
-    if (slTraceEnabled()) {
-      slTrace(`refresh pull id=${nativeTagOf(shadowlistViewRef.current)}`);
-    }
-    onRefresh?.();
-  }, [onRefresh]);
-
   /*
    * Wrap the edge handlers once. The trace then sees every native call and the
    * handler doesn't change whenever the caller's does.
@@ -325,7 +324,11 @@ function ShadowListBaseInner<ItemT>(
    * During a refresh, hold new data until the spinner is gone so rows don't jump under
    * the user. source is what we actually render.
    */
-  const { data: source, handleRefreshSettle } = useRefreshDefer({
+  const {
+    data: source,
+    handleRefreshSettle,
+    handleRefreshPulled,
+  } = useRefreshDefer({
     data: sourceProp,
     refreshing,
     onRefresh,
@@ -333,6 +336,14 @@ function ShadowListBaseInner<ItemT>(
     horizontal,
     viewRef: shadowlistViewRef,
   });
+
+  const handleRefresh = useCallback(() => {
+    if (slTraceEnabled()) {
+      slTrace(`refresh pull id=${nativeTagOf(shadowlistViewRef.current)}`);
+    }
+    onRefresh?.();
+    handleRefreshPulled();
+  }, [onRefresh, handleRefreshPulled]);
   const rowCount = source.count;
   const { rowSpans, rowSpansVersion } = useRowSpans(
     source,
@@ -362,6 +373,8 @@ function ShadowListBaseInner<ItemT>(
     mountedRangeProps,
     handleMountedRangeChange,
     seedAroundIndex,
+    releaseSeed,
+    settleSeed,
   } = useMountedRange({
     count: rowCount,
     indexOfKey: source.indexOfKey,
@@ -585,6 +598,7 @@ function ShadowListBaseInner<ItemT>(
     contentLength: contentLengthRef.current,
     onScrollToIndexFailed,
     seedAroundIndex,
+    releaseSeed,
     recordInteraction,
     selectIndex: (index: number) => {
       const key = source.keyAt(index);
@@ -709,7 +723,8 @@ function ShadowListBaseInner<ItemT>(
   /*
    * Precomputed sizes for rows near the screen. Native knows their real heights before
    * React renders them. Nothing when there is no getItemSizeSpec, which turns the
-   * feature off on both sides.
+   * feature off on both sides. While a scroll command is on its way this spans the rows
+   * between here and its target: the core needs their real heights to land on the target.
    */
   const { rowSizeSpecs, sizeSpecsVersion } = useRowSizeSpecs({
     source,
@@ -791,16 +806,39 @@ function ShadowListBaseInner<ItemT>(
   const stickyRows = source.nativeSticky
     ? EMPTY_NUMBERS
     : (source.stickyIndices ?? stickyIndices ?? EMPTY_NUMBERS);
+  /*
+   * Without renderStickyHeaderOverlay a stickyIndices row pins as itself: the overlay draws
+   * the row again. That copy has no separators to highlight.
+   */
+  const renderStickyRow = useCallback(
+    (activeIndex: number) => {
+      const item = source.itemAt(activeIndex);
+      const rowKey = source.keyAt(activeIndex);
+      if (item === undefined || rowKey === undefined) return null;
+      return renderItemWithExtraData({
+        item,
+        index: activeIndex,
+        separators: NO_SEPARATORS,
+        selected: selectedKeySet.has(rowKey),
+        select: () => selection.select(rowKey),
+        deselect: () => selection.deselect(rowKey),
+      });
+    },
+    [source, renderItemWithExtraData, selectedKeySet, selection]
+  );
+  const renderStickyOverlay =
+    renderStickyHeaderOverlay ??
+    (stickyIndices !== undefined ? renderStickyRow : undefined);
   const stickyEnabled = Boolean(
-    (source.nativeSticky || stickyRows.length > 0) && renderStickyHeaderOverlay
+    (source.nativeSticky || stickyRows.length > 0) && renderStickyOverlay
   );
 
   const stickyOverlay = useMemo(
     () =>
-      stickyEnabled && activeStickyIndex >= 0 && renderStickyHeaderOverlay
-        ? renderStickyHeaderOverlay(activeStickyIndex)
+      stickyEnabled && activeStickyIndex >= 0 && renderStickyOverlay
+        ? renderStickyOverlay(activeStickyIndex)
         : null,
-    [stickyEnabled, activeStickyIndex, renderStickyHeaderOverlay]
+    [stickyEnabled, activeStickyIndex, renderStickyOverlay]
   );
 
   const {
@@ -814,6 +852,30 @@ function ShadowListBaseInner<ItemT>(
     onScrollBeginDrag,
     recordInteraction,
   });
+
+  /*
+   * A drag takes the view from an animated scroll command still on its way. The rows mounted
+   * at its target unmount.
+   */
+  const handleDragBegin = useCallback(
+    (event: ScrollEvent) => {
+      releaseSeed();
+      handleScrollBeginDrag(event);
+    },
+    [releaseSeed, handleScrollBeginDrag]
+  );
+
+  /*
+   * The list came to rest. An animated scroll to the end kept its rows mounted until now, since
+   * the view follows rows added while it settles.
+   */
+  const handleMomentumEnd = useCallback(
+    (event: ScrollEvent) => {
+      settleSeed();
+      onMomentumScrollEnd?.(event);
+    },
+    [settleSeed, onMomentumScrollEnd]
+  );
 
   const scrollInset = useMemo(
     () =>
@@ -830,20 +892,20 @@ function ShadowListBaseInner<ItemT>(
   const scrollHandlers = useMemo(
     () => ({
       onScroll: withScrollInset(onScroll, scrollInset),
-      onScrollBeginDrag: withScrollInset(handleScrollBeginDrag, scrollInset),
+      onScrollBeginDrag: withScrollInset(handleDragBegin, scrollInset),
       onScrollEndDrag: withScrollInset(onScrollEndDrag, scrollInset),
       onMomentumScrollBegin: withScrollInset(
         onMomentumScrollBegin,
         scrollInset
       ),
-      onMomentumScrollEnd: withScrollInset(onMomentumScrollEnd, scrollInset),
+      onMomentumScrollEnd: withScrollInset(handleMomentumEnd, scrollInset),
     }),
     [
       onScroll,
-      handleScrollBeginDrag,
+      handleDragBegin,
       onScrollEndDrag,
       onMomentumScrollBegin,
-      onMomentumScrollEnd,
+      handleMomentumEnd,
       scrollInset,
     ]
   );

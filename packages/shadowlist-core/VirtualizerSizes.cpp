@@ -64,6 +64,12 @@ bool Virtualizer::applyRowSize(Container& container, std::size_t index, Size siz
     throw InvalidOperationError("Index out of bounds");
   }
 
+  // A size that is not a number is no measurement. The row keeps what it has.
+  if (!isUsableRowSize(size)) {
+    return false;
+  }
+  size = clampedRowSize(size);
+
   Row& nextRow = container.revision.rows[index];
 
   double previousWidth = nextRow.width;
@@ -117,9 +123,10 @@ bool Virtualizer::applyRowSize(Container& container, std::size_t index, Size siz
 std::size_t Virtualizer::applyPredictedRowSize(Container& container, const std::string& key, Size size) {
   std::lock_guard<std::recursive_mutex> lock(container.coreMutex);
 
-  if (key.empty()) {
+  if (key.empty() || !isUsableRowSize(size)) {
     return UNDEFINED_INDEX;
   }
+  size = clampedRowSize(size);
 
   std::size_t index = container.indexOfKey(key);
 
@@ -298,6 +305,11 @@ void Virtualizer::applyWindowSizeChange(Container& container, double previousWin
     !container.inverted || container.revision.rows.empty() || previousWindowSize <= 0.0 || windowSize <= 0.0 ||
     std::fabs(windowSize - previousWindowSize) < OFFSET_MOVED_THRESHOLD || !container.state.invertedInitialized ||
     container.state.invertedBottomReleased || container.state.gestureActive) {
+    return;
+  }
+
+  // A scroll command asked for another place. Following the bottom would take the view from it.
+  if (scrollCommandOwnsOffset(container)) {
     return;
   }
 

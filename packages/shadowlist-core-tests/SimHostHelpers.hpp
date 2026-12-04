@@ -171,6 +171,13 @@ struct SimHost : FuzzHost {
   std::size_t mountPad = DEFAULT_OVERSCAN_ROWS;
 
   /*
+   * Whether the scroll view brings itself back inside its content, as Android's does when the
+   * content shrinks. A UIScrollView stays where it was and takes any offset it is written. With
+   * this off only the core brings the view back from past the end.
+   */
+  bool clampsToContent = true;
+
+  /*
    * What the scroll view holds and reports.
    */
   double hostOffset = 0.0;
@@ -514,7 +521,7 @@ struct SimHost : FuzzHost {
       nudgeBeforeWrite(update);
     }
     // The content size write clamps a resting view, but not one held past the edge by a finger.
-    if (phase == ScrollPhase::Idle && !fingerDown && hostOffset > maxOffset()) {
+    if (clampsToContent && phase == ScrollPhase::Idle && !fingerDown && hostOffset > maxOffset()) {
       hostOffset = maxOffset();
     }
 
@@ -538,8 +545,8 @@ struct SimHost : FuzzHost {
     sync.beginMount(mounted, nullptr);
     MountAction action = sync.correction(view);
     if (action.kind == MountAction::Kind::Write) {
-      // The scroll view keeps a written offset inside its range.
-      double applied = std::min(std::max(action.offsetY, 0.0), maxOffset());
+      // A scroll view that clamps keeps a written offset inside its range.
+      double applied = clampsToContent ? std::min(std::max(action.offsetY, 0.0), maxOffset()) : action.offsetY;
       bool moved = std::fabs(applied - hostOffset) >= 0.01;
       sync.willWrite(action);
       if (moved) {
@@ -818,6 +825,15 @@ inline void checkFrame(const SimHost& host, bool atRest = false) {
 }
 
 /*
+ * Whether the view or the core's own offset sits past the end of the content. A host that
+ * clamps the view itself can only be caught through the core's offset.
+ */
+inline bool restsPastEnd(const SimHost& host) {
+  double end = host.maxOffset() + FUZZ_TOLERANCE;
+  return host.hostOffset > end || host.axisOffset() > end;
+}
+
+/*
  * Bring the list to rest: no correction, every visible row measured, host at a real offset.
  */
 inline void rest(SimHost& host) {
@@ -926,6 +942,13 @@ inline void scrollTo(SimHost& host, double offset) {
   host.userScrolled = true;
   host.commit(false);
   checkFrame(host);
+  /*
+   * Rows measured on the way can leave the target past the end. A view that never clamps to
+   * its content still ends a scroll inside it: its bounce brings the finger's offset back.
+   */
+  if (!host.clampsToContent) {
+    host.hostOffset = std::min(host.hostOffset, host.maxOffset());
+  }
   host.phase = ScrollPhase::Idle;
   host.userScrolled = false;
   host.commit(false);

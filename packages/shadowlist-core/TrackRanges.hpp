@@ -66,7 +66,8 @@ public:
    */
   template <typename Visit>
   std::size_t visit(double lower, double upper, Visit&& callback) const {
-    if (size_ == 0) {
+    // Bounds that are not numbers compare false against every node and would prune nothing.
+    if (size_ == 0 || !(lower <= upper)) {
       return 0;
     }
     return visitNode(1, lower, upper, callback);
@@ -80,7 +81,10 @@ private:
       return 1;
     }
     if (node >= capacity_) {
-      callback(node - capacity_);
+      // Leaves past the last row are padding up to the capacity and stand for no row.
+      if (node - capacity_ < size_) {
+        callback(node - capacity_);
+      }
       return 1;
     }
     return 1 + visitNode(node * 2, lower, upper, callback) + visitNode(node * 2 + 1, lower, upper, callback);

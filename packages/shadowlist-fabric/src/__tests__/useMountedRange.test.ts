@@ -6,6 +6,7 @@ import {
   rangeToIndices,
   shouldReseedFromOffsetIndex,
   unionRangeIndices,
+  approachedSeedRange,
 } from '../virtualizer/useMountedRange';
 import { SHADOWLIST_OVERSCAN } from '../virtualizer/helpers';
 
@@ -144,6 +145,47 @@ describe('unionRangeIndices', () => {
     expect(
       unionRangeIndices({ low: 3, high: 4 }, { low: -1, high: -1 })
     ).toEqual([3, 4]);
+  });
+});
+
+describe('approachedSeedRange', () => {
+  it('adds half a first screen of rows on the side the view comes from', () => {
+    expect(
+      approachedSeedRange(
+        { low: 146, high: 170 },
+        { low: 30, high: 45 },
+        200,
+        20
+      )
+    ).toEqual({ low: 136, high: 170 });
+    expect(
+      approachedSeedRange(
+        { low: 46, high: 70 },
+        { low: 130, high: 150 },
+        200,
+        20
+      )
+    ).toEqual({ low: 46, high: 80 });
+  });
+
+  it('stays inside the rows', () => {
+    expect(
+      approachedSeedRange({ low: 4, high: 28 }, { low: -1, high: -1 }, 200, 20)
+    ).toEqual({ low: 4, high: 28 });
+    expect(
+      approachedSeedRange(
+        { low: 170, high: 199 },
+        { low: 240, high: 260 },
+        204,
+        20
+      )
+    ).toEqual({ low: 170, high: 203 });
+  });
+
+  it('adds nothing for a target among the rows on screen', () => {
+    expect(
+      approachedSeedRange({ low: 36, high: 60 }, { low: 30, high: 45 }, 200, 20)
+    ).toEqual({ low: 36, high: 60 });
   });
 });
 

@@ -352,7 +352,7 @@ static void ShadowListKitPerformHaptic(NSHapticFeedbackPattern pattern)
   ShadowListKitSetTransform(
     _heldCell.layer, [self dragTransformOfCell:_heldCell offset:placed scale:SHADOWLIST_KIT_LIFT_SCALE], 0);
   std::size_t insertion = _driver.getDragInsertionIndex();
-  _driver.dragUpdateInsertion([self mountedRows]);
+  _driver.dragUpdateInsertion([self mountedIndices]);
   std::size_t next = _driver.getDragInsertionIndex();
   if (_dragFeedback.shouldTick(next, CACurrentMediaTime() * 1000.0)) {
     ShadowListKitPerformHaptic(NSHapticFeedbackPatternAlignment);
@@ -360,7 +360,7 @@ static void ShadowListKitPerformHaptic(NSHapticFeedbackPattern pattern)
   [self applyDragShiftsAnimated:next != insertion];
 }
 
-- (std::vector<std::size_t>)mountedRows
+- (std::vector<std::size_t>)mountedIndices
 {
   std::vector<std::size_t> rows;
   rows.reserve(_mounted.size());

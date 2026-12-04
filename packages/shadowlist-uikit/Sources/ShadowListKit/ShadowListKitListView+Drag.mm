@@ -328,7 +328,8 @@ static const CGFloat SHADOWLIST_KIT_MENU_SLOP = 10;
     [self updateDrag];
     return;
   }
-  double touch = [self along:_dragTouch] - [self leadingInset];
+  CGPoint content = self.contentOffset;
+  double touch = [self dragAutoScrollTouch:CGPointMake(_dragTouch.x + content.x, _dragTouch.y + content.y)];
   double offset = [self offset];
   // The speed is per second. A ProMotion frame is shorter and scrolls less.
   double frame = link.targetTimestamp - link.timestamp;
@@ -337,6 +338,15 @@ static const CGFloat SHADOWLIST_KIT_MENU_SLOP = 10;
     [self writeOffset:next byUser:YES];
     [self updateDrag];
   }
+}
+
+/*
+ * The list's coordinates move with the content. The auto scroll takes the distance from where
+ * the viewport starts, after the leading inset.
+ */
+- (double)dragAutoScrollTouch:(CGPoint)point
+{
+  return [self along:point] - [self along:self.contentOffset] - [self leadingInset];
 }
 
 #pragma mark - Drop

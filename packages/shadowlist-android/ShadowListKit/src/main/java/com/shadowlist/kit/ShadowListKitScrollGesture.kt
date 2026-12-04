@@ -108,6 +108,12 @@ internal class ShadowListKitScrollGesture(private val list: ShadowListKitListVie
         }
       }
 
+      // A touch of two fingers is never a tap.
+      MotionEvent.ACTION_POINTER_DOWN -> {
+        moved = true
+        list.selection.cancelHighlight()
+      }
+
       MotionEvent.ACTION_UP -> {
         if (!moved && !caughtScroll && !isTracking) list.handleTap(event.x, event.y)
         list.selection.cancelHighlight()
@@ -121,6 +127,7 @@ internal class ShadowListKitScrollGesture(private val list: ShadowListKitListVie
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> beginTouch(event)
       MotionEvent.ACTION_MOVE -> if (!isTracking) startTrackingIfMoved(event)
+      MotionEvent.ACTION_POINTER_UP -> pointerUp(event)
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endTouch(false)
     }
     return isTracking
@@ -129,8 +136,17 @@ internal class ShadowListKitScrollGesture(private val list: ShadowListKitListVie
   fun touch(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> beginTouch(event)
+
       MotionEvent.ACTION_MOVE -> moveTouch(event)
-      MotionEvent.ACTION_UP -> endTouch(true)
+
+      MotionEvent.ACTION_POINTER_UP -> pointerUp(event)
+
+      MotionEvent.ACTION_UP -> {
+        // The lift says where the finger got to. A busy app can miss the moves on the way there.
+        if (isTracking) moveTouch(event)
+        endTouch(true)
+      }
+
       MotionEvent.ACTION_CANCEL -> endTouch(false)
     }
     return true
@@ -152,6 +168,21 @@ internal class ShadowListKitScrollGesture(private val list: ShadowListKitListVie
       isTracking = true
       list.parent?.requestDisallowInterceptTouchEvent(true)
     }
+  }
+
+  /*
+   * The finger the list follows lifted while another one stays down. The list follows that one
+   * from where it is now.
+   */
+  private fun pointerUp(event: MotionEvent) {
+    val lifted = event.actionIndex
+    if (event.getPointerId(lifted) != activePointer) return
+    val next = if (lifted == 0) 1 else 0
+    activePointer = event.getPointerId(next)
+    downX = event.getX(next)
+    downY = event.getY(next)
+    previousAlong = list.along(downX, downY)
+    previousCross = list.cross(downX, downY)
   }
 
   private fun startTrackingIfMoved(event: MotionEvent) {

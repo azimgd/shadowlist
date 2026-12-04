@@ -7,12 +7,14 @@ import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.uimanager.events.Event;
 
 /*
- * A row's swipe action or context menu action ran. topSwipeAction fires onSwipeAction in JS
- * and topContextMenuAction fires onContextMenuAction.
+ * A row's swipe action or context menu action ran, or its context menu is about to show.
+ * topSwipeAction fires onSwipeAction in JS, topContextMenuAction fires onContextMenuAction and
+ * topContextMenuWillShow fires onContextMenuWillShow, which has no payload.
  */
 public class ShadowListActionEvent extends Event<ShadowListActionEvent> {
   public static final String SWIPE_ACTION = "topSwipeAction";
   public static final String CONTEXT_MENU_ACTION = "topContextMenuAction";
+  public static final String CONTEXT_MENU_WILL_SHOW = "topContextMenuWillShow";
 
   private final String mEventName;
   private final int mActionIndex;
@@ -42,6 +44,10 @@ public class ShadowListActionEvent extends Event<ShadowListActionEvent> {
     return new ShadowListActionEvent(surfaceId, viewId, CONTEXT_MENU_ACTION, actionIndex, false, false);
   }
 
+  static ShadowListActionEvent contextMenuWillShow(int surfaceId, int viewId) {
+    return new ShadowListActionEvent(surfaceId, viewId, CONTEXT_MENU_WILL_SHOW, -1, false, false);
+  }
+
   @Override
   public String getEventName() {
     return mEventName;
@@ -56,6 +62,9 @@ public class ShadowListActionEvent extends Event<ShadowListActionEvent> {
   @Override
   protected WritableMap getEventData() {
     WritableMap data = Arguments.createMap();
+    if (CONTEXT_MENU_WILL_SHOW.equals(mEventName)) {
+      return data;
+    }
     data.putInt("actionIndex", mActionIndex);
     if (SWIPE_ACTION.equals(mEventName)) {
       data.putBoolean("leading", mLeading);

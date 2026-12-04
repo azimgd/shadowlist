@@ -231,7 +231,8 @@ public:
   /*
    * Measures every row a layout pass needs at once, for a host that measures cheaper in one go,
    * like a browser laying out once for all the rows it styled. sizes gets one size along the
-   * scroll axis per index.
+   * scroll axis per index. A size set to NaN is a row the host could not measure: it keeps the
+   * size it has and is asked again by a later pass.
    */
   using MeasureRows = std::function<
     void(const std::vector<std::size_t>& indices, const std::vector<double>& crossSizes, std::vector<double>& sizes)>;
@@ -356,7 +357,8 @@ public:
   StickyTranslations stickyTranslations(const StickyInput& input);
 
   /*
-   * Drop all sizes after a cross size change and hold the first visible row.
+   * Drop all sizes after a cross size change and hold the first visible row, the same part of
+   * it at the viewport start.
    */
   void resetKeepingPosition();
 
@@ -606,13 +608,24 @@ private:
 
   /*
    * The row a scroll command aims at, by key, until the passes land on it. See runPasses.
+   * With a share the view offset is that share of the row's size, whatever size it measures.
    */
   struct RowAim {
     std::string key;
     double viewPosition = 0.0;
     double viewOffset = 0.0;
+    std::optional<double> share;
   };
   std::optional<RowAim> rowAim_;
+
+  /*
+   * The row the last reset held and the share of it above the viewport. See resetKeepingPosition.
+   */
+  struct HeldShare {
+    std::string key;
+    double share = 0.0;
+  };
+  std::optional<HeldShare> heldShare_;
   DragReorder drag_;
 
   /*

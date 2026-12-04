@@ -76,23 +76,43 @@ static const CGFloat SL_REFRESH_REVEAL_FALLBACK = 60.0;
       }
     }
   } else {
-    /*
-     * The spinner retracts in an animation of this transaction. Its completion is the moment
-     * the spinner is gone, see checkRefreshSettle.
-     */
-    UIRefreshControl *control = _refreshControl;
-    __weak ShadowListView *weakSelf = self;
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
-      ShadowListView *strongSelf = weakSelf;
-      if (strongSelf && strongSelf->_refreshControl == control) {
-        [strongSelf transitionRefresh:SLRefreshEvent::Retracted];
-        [strongSelf checkRefreshSettle];
-      }
-    }];
-    [_refreshControl endRefreshing];
-    [CATransaction commit];
+    [self retractRefreshControl];
   }
+}
+
+/*
+ * Stop the spinner. It retracts in an animation of this transaction. Its completion is the
+ * moment the spinner is gone, see checkRefreshSettle.
+ */
+- (void)retractRefreshControl
+{
+  UIRefreshControl *control = _refreshControl;
+  __weak ShadowListView *weakSelf = self;
+  [CATransaction begin];
+  [CATransaction setCompletionBlock:^{
+    ShadowListView *strongSelf = weakSelf;
+    if (strongSelf && strongSelf->_refreshControl == control) {
+      [strongSelf transitionRefresh:SLRefreshEvent::Retracted];
+      [strongSelf checkRefreshSettle];
+    }
+  }];
+  [_refreshControl endRefreshing];
+  [CATransaction commit];
+}
+
+/*
+ * A pull starts the spinner by itself, before the refreshing prop. When the refresh ended
+ * before that prop mounted, or the app never turned it on, no prop change comes to stop it.
+ * JS only asks for the settle once its refresh ended, so a spinner still on without the prop
+ * stops here, and the settle waits for it to retract like after the prop turned off.
+ */
+- (void)endPulledRefresh
+{
+  if (!_refreshControl || [self refreshInProgress] || !_refreshControl.isRefreshing) {
+    return;
+  }
+  [self transitionRefresh:SLRefreshEvent::End];
+  [self retractRefreshControl];
 }
 
 - (void)handleRefreshValueChanged

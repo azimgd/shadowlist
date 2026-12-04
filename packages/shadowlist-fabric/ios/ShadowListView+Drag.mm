@@ -127,7 +127,7 @@ void SLDragSelectionFeedback(void)
 /*
  * Long press and drag to reorder rows.
  */
-@implementation ShadowListView (DragReorder)
+@implementation ShadowListView (Drag)
 
 #pragma mark - Drag gesture
 
@@ -313,6 +313,9 @@ void SLDragSelectionFeedback(void)
 
   // We scroll ourselves near the edges. Stop the scroll view from following the finger.
   _scrollView.scrollEnabled = NO;
+  // The drag owns the offset now. An animated command still on its way is given up.
+  [self giveUpAnimatedCommand];
+  _scrollSync.disarm();
 
 #if !TARGET_OS_OSX
   /*

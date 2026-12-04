@@ -99,6 +99,7 @@ void reflowSpans(
   auto& rows = container.revision.rows;
   auto& state = container.state;
   auto& layout = state.spanLayout;
+  double crossWindow = container.horizontal ? container.revision.windowHeight : container.revision.windowWidth;
   bool append = fromIndex == state.spanLayoutRowCount && layout.getTrackEnds().size() == container.numberOfColumns &&
                 state.previousLayoutHeaderSize == container.headerSize &&
                 state.previousLayoutHorizontal == container.horizontal &&
@@ -114,7 +115,7 @@ void reflowSpans(
     Row& row = rows[index];
     TrackPlacement placed = layout.place(row.columnSpan, row.*size);
     double crossLeading = static_cast<double>(placed.column) * trackSize;
-    double crossExtent = static_cast<double>(placed.span) * trackSize;
+    double crossExtent = spanCrossSize(crossWindow, container.numberOfColumns, placed.span);
     anyOffsetChanged = anyOffsetChanged || row.*offset != placed.leading || row.*crossOffset != crossLeading ||
                        row.*crossSize != crossExtent;
     row.column = placed.column;
@@ -134,11 +135,6 @@ void reflowSpans(
 
 void Virtualizer::layoutRows(Container& container) {
   std::size_t rowCount = container.revision.rows.size();
-
-  double trackSize =
-    container.horizontal
-      ? container.revision.windowHeight / (container.numberOfColumns > 0 ? container.numberOfColumns : 1)
-      : container.revision.windowWidth / (container.numberOfColumns > 0 ? container.numberOfColumns : 1);
 
   // Unmeasured rows get the average size, or the estimate until there is an average.
   auto [fallbackWidth, fallbackHeight] = effectiveFallbackSize(container);
@@ -182,13 +178,14 @@ void Virtualizer::layoutRows(Container& container) {
       double Row::* size = container.horizontal ? &Row::width : &Row::height;
       double Row::* crossSize = container.horizontal ? &Row::height : &Row::width;
       double fallbackSize = container.horizontal ? fallbackWidth : fallbackHeight;
+      double crossWindow = container.horizontal ? container.revision.windowHeight : container.revision.windowWidth;
       for (std::size_t nextRowIndex = sizingFrom; nextRowIndex < rowCount; ++nextRowIndex) {
         Row& nextRow = container.revision.rows[nextRowIndex];
         if (!nextRow.estimated && nextRow.*size != fallbackSize) {
           nextRow.*size = fallbackSize;
           anyNewlyEstimated = true;
         }
-        double crossExtent = trackSize * static_cast<double>(nextRow.columnSpan);
+        double crossExtent = spanCrossSize(crossWindow, container.numberOfColumns, nextRow.columnSpan);
         if (nextRow.*crossSize != crossExtent) {
           nextRow.*crossSize = crossExtent;
           anyNewlyEstimated = true;

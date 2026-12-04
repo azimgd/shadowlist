@@ -798,6 +798,20 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
    */
   private var layoutPassRequested = false
   private var didScrollPending = false
+
+  /*
+   * The core runs and the cells mount from the keys a pass began with. A data change a callback
+   * makes during the pass waits here for its end, and so does dropping the core of a list that
+   * left its window meanwhile.
+   */
+  private val changesAfterPass = ArrayList<() -> Unit>()
+
+  /*
+   * The window lays the list out, and whether a layout was asked for meanwhile, after the pass.
+   */
+  private var laysOut = false
+  private var layoutRequestedInLayout = false
+  private var destroysCoreAfterPass = false
   private var settleScheduled = false
   private var reachedStart = false
   private var reachedEnd = false
@@ -856,7 +870,9 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
     swipe.releaseTracker()
     refresh.reset()
     selection.cancelHighlight()
-    destroyCore()
+    // The next core starts without sizes. It lands on the row this one shows at the viewport start.
+    if (pendingAnchor == null) pendingAnchor = anchorState
+    if (inLayoutPass) destroysCoreAfterPass = true else destroyCore()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) contentNode?.discardDisplayList()
     contentStale = true
   }
@@ -1065,6 +1081,9 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
     if (persistentKeys.isNotEmpty()) created.setPersistentKeys(persistentKeys.toList())
     created.setSections(data.itemCount, data.sectionCounts, data.sectionFlags)
     if (keys.isNotEmpty()) state.seedCore(created)
+    pendingAnchor?.let {
+      if (keys.isNotEmpty() && created.restoreAnchorState(it.key, it.offset.toDouble())) pendingAnchor = null
+    }
     measuredLow = -1
     measuredHigh = -1
     measuredGeometry = -1.0
@@ -1093,6 +1112,7 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
    */
   internal fun invalidateFrame() {
     needsFrame = true
+    if (inLayoutPass) layoutPassRequested = true
     requestLayout()
   }
 
@@ -1177,7 +1197,12 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
    */
   private fun makeCell(row: Int): ShadowListKitListCell {
     val item = itemForRow(row)
-    val cell = if (item >= 0) requireNotNull(dataSource).cellForItem(this, item) else sectionCell(row)
+    // A list whose data source was taken away shows its rows blank until reloadData empties it.
+    val cell = if (item >= 0) {
+      dataSource?.cellForItem(this, item) ?: ShadowListKitListCell(context, null).also { it.visibility = INVISIBLE }
+    } else {
+      sectionCell(row)
+    }
     if (cell.parent !== this) {
       addViewInLayout(cell, -1, generateDefaultLayoutParams(), true)
     }
@@ -1190,22 +1215,25 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
     val place = placeOfRow(row)
     val section = place shr ShadowListKitCore.ROW_KIND_BITS
     val footer = (place and ShadowListKitCore.ROW_KIND_MASK) == ShadowListKitCore.ROW_FOOTER
-    val sections = dataSource as Sections
+    val sections = dataSource as? Sections
     val custom = if (footer) {
-      sections.cellForFooterInSection(
+      sections?.cellForFooterInSection(
         this,
         section
       )
     } else {
-      sections.cellForHeaderInSection(this, section)
+      sections?.cellForHeaderInSection(this, section)
     }
     if (custom != null) return custom
     val identifier = if (footer) ShadowListKitSectionTitleCell.FOOTER else ShadowListKitSectionTitleCell.HEADER
     if (identifier !in cellFactories) registerCell(identifier) { ShadowListKitSectionTitleCell(it, identifier) }
     val cell = dequeueReusableCell<ShadowListKitSectionTitleCell>(identifier)
-    cell.title =
-      (if (footer) sections.titleForFooterInSection(this, section) else sections.titleForHeaderInSection(this, section))
-        ?: ""
+    val title = if (footer) {
+      sections?.titleForFooterInSection(this, section)
+    } else {
+      sections?.titleForHeaderInSection(this, section)
+    }
+    cell.title = title ?: ""
     return cell
   }
 
@@ -1386,7 +1414,17 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-    layoutPass()
+    laysOut = true
+    try {
+      layoutPass()
+    } finally {
+      laysOut = false
+    }
+    // A view forgets a layout asked for during its own layout once that layout ends. Ask again after it.
+    if (layoutRequestedInLayout) {
+      layoutRequestedInLayout = false
+      post { requestLayout() }
+    }
   }
 
   /*
@@ -1394,7 +1432,9 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
    * Asking the whole window for a traversal would only repeat it.
    */
   override fun requestLayout() {
-    if (!inLayoutPass) super.requestLayout()
+    if (inLayoutPass) return
+    if (laysOut) layoutRequestedInLayout = true
+    super.requestLayout()
   }
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -1442,7 +1482,12 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
       }
     } finally {
       inLayoutPass = false
+      if (destroysCoreAfterPass) {
+        destroysCoreAfterPass = false
+        if (!isAttachedToWindow) destroyCore()
+      }
     }
+    runChangesAfterPass()
     if (didScrollPending) {
       didScrollPending = false
       delegate?.didScroll(this)
@@ -1454,6 +1499,22 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
     dispatchReached()
     updateViewability()
     didLayOut()
+  }
+
+  /*
+   * Whether a data change waits for the end of the pass that runs now. It then runs right after
+   * the pass, before the delegate hears of it.
+   */
+  internal fun deferToPassEnd(change: () -> Unit): Boolean {
+    if (!inLayoutPass) return false
+    changesAfterPass.add(change)
+    return true
+  }
+
+  internal val isInLayoutPass: Boolean get() = inLayoutPass
+
+  private fun runChangesAfterPass() {
+    while (changesAfterPass.isNotEmpty() && !inLayoutPass) changesAfterPass.removeAt(0)()
   }
 
   /*
@@ -1638,10 +1699,16 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
     pass[ShadowListKitCore.PASS_CLAMP_START] = 1.0
     pass[ShadowListKitCore.PASS_CLAMP_END] = 1.0
     pass[ShadowListKitCore.PASS_CLAMP_SLACK] = 0.0
-    core.runPasses()
+    // A callback of the run can ask for another frame, which the run's end must not take back.
+    needsFrame = false
+    try {
+      core.runPasses()
+    } catch (thrown: Throwable) {
+      needsFrame = true
+      throw thrown
+    }
     ++corePassCount
     userScrolled = false
-    needsFrame = false
     applyPassResult(pass)
   }
 
@@ -1997,8 +2064,9 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
   /*
    * Shows or hides a mounted or recycled cell. From API 29 the flag changes without the visibility
    * dispatch through the cell's views, which cost more than the rest of a mount pass. The list then
-   * draws again, and a shown cell with it. A cell holding focus changes the usual way, which moves
-   * the focus.
+   * draws again, and a shown cell with it. The cell's views still hear that they show or hide,
+   * which starts and stops what they animate. A cell holding focus changes the usual way, which
+   * moves the focus.
    */
   private fun setCellShown(cell: ShadowListKitListCell, shown: Boolean) {
     val visibility = if (shown) VISIBLE else INVISIBLE
@@ -2008,9 +2076,22 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
       return
     }
     cell.setTransitionVisibility(visibility)
+    if (isAttachedToWindow && (!shown || (windowVisibility == VISIBLE && isShown))) tellShown(cell, shown)
     if (shown) cell.invalidate()
     contentStale = true
     invalidate()
+  }
+
+  /*
+   * What the window tells a view whose visibility changed, for a cell and the views shown in it.
+   */
+  private fun tellShown(view: View, shown: Boolean) {
+    view.onVisibilityAggregated(shown)
+    if (view !is ViewGroup) return
+    for (at in 0 until view.childCount) {
+      val child = view.getChildAt(at)
+      if (child.visibility == VISIBLE) tellShown(child, shown)
+    }
   }
 
   /*
@@ -2138,6 +2219,8 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
    * Called by the core for every row in its measured range that has no size yet.
    */
   private fun measureRow(row: Int, crossSize: Double): Double {
+    // Without a data source there is nothing to measure. The row keeps its size and is asked again.
+    if (dataSource == null) return Double.NaN
     val cross = crossSize.roundToInt()
     val item = itemForRow(row)
     if (item >= 0) {
@@ -2435,9 +2518,30 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
    */
   internal fun itemCellAt(x: Float, y: Float): ShadowListKitListCell? = cellAt(x, y)?.takeIf { it.index >= 0 }
 
+  /*
+   * The visible item cell a touch at a point selects and highlights. A touch on a view of the cell
+   * that takes clicks itself, like a button, belongs to that view.
+   */
+  internal fun selectableCellAt(x: Float, y: Float): ShadowListKitListCell? = itemCellAt(x, y)?.takeIf {
+    !hasClickableAt(it, x + scrollX - it.left - it.translationX, y + scrollY - it.top - it.translationY)
+  }
+
+  private fun hasClickableAt(parent: ViewGroup, x: Float, y: Float): Boolean {
+    for (at in parent.childCount - 1 downTo 0) {
+      val child = parent.getChildAt(at)
+      if (child.visibility != VISIBLE) continue
+      val childX = x + parent.scrollX - child.left - child.translationX
+      val childY = y + parent.scrollY - child.top - child.translationY
+      if (childX < 0 || childY < 0 || childX >= child.width || childY >= child.height) continue
+      if (child.isClickable && child.isEnabled) return true
+      if (child is ViewGroup && hasClickableAt(child, childX, childY)) return true
+    }
+    return false
+  }
+
   internal fun handleTap(x: Float, y: Float) {
     if (swipe.isOpen || swipe.closingTouch || hasHeldRow) return
-    val cell = itemCellAt(x, y) ?: return
+    val cell = selectableCellAt(x, y) ?: return
     if (allowsSelection) selection.userSelected(cell)
   }
 
@@ -2493,6 +2597,8 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (sectionIndex.handle(event)) return true
+    // A hold that showed a menu or went to the delegate owns the rest of its touch. No row swipes with it.
+    if (drag.holdTaken) return drag.handle(event)
     if (swipe.handle(event)) return true
     if (drag.handle(event)) return true
     gesture.observe(event)
@@ -2920,6 +3026,10 @@ open class ShadowListKitListView @JvmOverloads constructor(context: Context, att
 
   internal fun runCommandNow() {
     needsFrame = true
+    if (inLayoutPass) {
+      layoutPassRequested = true
+      return
+    }
     if (isLaidOut && !isLayoutRequested) layoutPass() else requestLayout()
   }
 

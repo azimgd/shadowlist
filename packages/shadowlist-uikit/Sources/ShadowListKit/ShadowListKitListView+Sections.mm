@@ -173,7 +173,6 @@ extern "C" const char ShadowListKitListViewSectionsLink = 0;
   CGRect frame = CGRectMake(CGRectGetMaxX(visible) - width, CGRectGetMinY(visible), width, visible.size.height);
   if (!CGRectEqualToRect(_sectionIndex.frame, frame)) {
     _sectionIndex.frame = frame;
-    [_sectionIndex setNeedsDisplay];
   }
   [self bringSubviewToFront:_sectionIndex];
 }

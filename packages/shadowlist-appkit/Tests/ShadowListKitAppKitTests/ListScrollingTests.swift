@@ -257,6 +257,26 @@ final class ListScrollingTests: XCTestCase {
     list.isScrollDriven = true
     XCTAssertTrue(scrollers.isHidden)
   }
+
+  func testAListAtItsStartRestsUnderItsLeadingInset() throws {
+    let harness = ListHarness(source: SizedTestSource(count: 200)) {
+      $0.contentInset = NSEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
+    }
+    let list = harness.list
+    XCTAssertEqual(list.contentOffset.y, -20, accuracy: 0.01)
+    XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: 0)), 20, accuracy: 0.01)
+    // The start follows an inset that changes.
+    list.contentInset = NSEdgeInsets(top: 50, left: 0, bottom: 0, right: 0)
+    harness.layout()
+    XCTAssertEqual(list.contentOffset.y, -50, accuracy: 0.01)
+    XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: 0)), 50, accuracy: 0.01)
+    // A list scrolled into its content keeps its content offset.
+    list.contentOffset = CGPoint(x: 0, y: 300)
+    harness.layout()
+    list.contentInset = NSEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
+    harness.layout()
+    XCTAssertEqual(list.contentOffset.y, 300, accuracy: 0.01)
+  }
 }
 
 extension ListHarness {

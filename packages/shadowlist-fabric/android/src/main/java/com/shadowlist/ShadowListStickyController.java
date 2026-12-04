@@ -55,6 +55,12 @@ final class ShadowListStickyController {
   private @Nullable View mOverlayView = null;
   private boolean mTemplatesDirty = true;
 
+  /*
+   * The row the overlay is pinned over. The overlay shows a copy of it, so the row itself is
+   * hidden until the overlay moves on. Null when no mounted row is under the overlay.
+   */
+  private @Nullable ShadowListCellView mPinnedRow = null;
+
   ShadowListStickyController(ShadowListView view) { mView = view; }
 
   void setStickyHeader(boolean stickyHeader) {
@@ -84,6 +90,7 @@ final class ShadowListStickyController {
     mStickySlots[ShadowListGeometry.STICKY_HEADER_HIDDEN] = 0.0;
     mStickySlots[ShadowListGeometry.STICKY_FOOTER_HIDDEN] = 0.0;
     mStickySlots[ShadowListGeometry.STICKY_PREVIOUS_OFFSET] = 0.0;
+    setPinnedRow(null);
     invalidateTemplates();
   }
 
@@ -96,6 +103,16 @@ final class ShadowListStickyController {
     mHeaderView = null;
     mFooterView = null;
     mOverlayView = null;
+  }
+
+  /*
+   * A row or template is leaving the list. A row hidden under the overlay is shown again before
+   * it goes, and so is the row under an overlay that goes.
+   */
+  void viewWillUnmount(View child) {
+    if (child == mPinnedRow || child == mOverlayView) {
+      setPinnedRow(null);
+    }
   }
 
   /*
@@ -234,11 +251,13 @@ final class ShadowListStickyController {
     resolveTemplates(contentView);
     View overlay = mOverlayView;
     if (overlay == null) {
+      setPinnedRow(null);
       return;
     }
 
     if (mStickyCount == 0) {
       overlay.setVisibility(View.GONE);
+      setPinnedRow(null);
       return;
     }
 
@@ -248,6 +267,7 @@ final class ShadowListStickyController {
       ShadowListGeometry.sectionOverlayTranslation(mStickyOffsets, mStickySizes, mStickyCount, axisOffset);
     if (Double.isNaN(translation)) {
       overlay.setVisibility(View.GONE);
+      setPinnedRow(null);
       return;
     }
     float translationPx = PixelUtil.toPixelFromDIP((float)translation);
@@ -262,5 +282,46 @@ final class ShadowListStickyController {
     }
     // Keep the overlay above the rows and above a sticky header.
     overlay.setTranslationZ(PixelUtil.toPixelFromDIP(SECTION_OVERLAY_LIFT_DP));
+
+    // An overlay that renders nothing covers no row.
+    boolean drawsCopy = (horizontal ? overlay.getWidth() : overlay.getHeight()) > 0;
+    setPinnedRow(drawsCopy ? findPinnedRow(contentView, axisOffset) : null);
+  }
+
+  /*
+   * The mounted row of the section header the overlay is pinned for, or null. That header starts
+   * at or before the scroll offset, so the overlay sits over its row or the row is off screen.
+   */
+  @Nullable
+  private ShadowListCellView findPinnedRow(ViewGroup contentView, double axisOffset) {
+    int position = ShadowListGeometry.pinnedSectionPosition(mStickyOffsets, mStickyCount, axisOffset);
+    if (position < 0) {
+      return null;
+    }
+    int rowIndex = mStickyIndices[position];
+    ShadowListCellView pinned = mPinnedRow;
+    if (pinned != null && pinned.getParent() == contentView && mView.rowIndexOf(pinned) == rowIndex) {
+      return pinned;
+    }
+    for (int i = 0; i < contentView.getChildCount(); i++) {
+      View child = contentView.getChildAt(i);
+      if (child instanceof ShadowListCellView && mView.rowIndexOf((ShadowListCellView)child) == rowIndex) {
+        return (ShadowListCellView)child;
+      }
+    }
+    return null;
+  }
+
+  private void setPinnedRow(@Nullable ShadowListCellView row) {
+    if (row == mPinnedRow) {
+      return;
+    }
+    if (mPinnedRow != null) {
+      mPinnedRow.setUnderPinnedCopy(false);
+    }
+    mPinnedRow = row;
+    if (row != null) {
+      row.setUnderPinnedCopy(true);
+    }
   }
 }

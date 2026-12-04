@@ -68,14 +68,6 @@ private:
   viewableRulesFromProps(const std::vector<double>& values, std::vector<azimgd::shadowlist::ViewableRule>& rules);
 
   /*
-   * Write the host's live scroll report into the node's state when it is newer than
-   * stateData, the state this commit would otherwise run on. Returns whether it did.
-   * Only the host owned fields change: offset, echoed token, conceal ack, user scroll flag
-   * and gesture phase. The rest of stateData is kept, including the newer state Fabric found.
-   */
-  static bool adoptLiveScrollReport(ShadowListViewShadowNode& listShadowNode, const ShadowListViewState& stateData);
-
-  /*
    * Turn the row size specs into predicted sizes for the core, a few rows per commit: the
    * store's specs of sizeSpecsVersion, or the rowSizeSpecs JSON without a store.
    * See azimgd::shadowlist::SizeSpecQueue.

@@ -38,6 +38,11 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
   private var startOffset = 0f
 
   /*
+   * Where the row eases to while it settles, or null at rest and under a finger.
+   */
+  private var settleTarget: Float? = null
+
+  /*
    * The row at offset is past the full swipe point.
    */
   private var pastFull = false
@@ -45,6 +50,11 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
   private var downX = 0f
   private var downY = 0f
   private var tracking = false
+
+  /*
+   * The finger a touch began with. A swipe follows only that one.
+   */
+  private var pointerId = MotionEvent.INVALID_POINTER_ID
 
   /*
    * This touch closed the open row. It selects nothing but may still scroll the list.
@@ -59,8 +69,11 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
 
   val isOpen: Boolean get() = cell != null
 
+  /*
+   * A row on its way out counts from the moment it was let go, which is when its action runs.
+   */
   fun isSwipedOut(candidate: ShadowListKitListCell): Boolean =
-    candidate === cell && reveal.isSwipedOut(offset.toDouble())
+    candidate === cell && reveal.isSwipedOut((settleTarget ?: offset).toDouble())
 
   /*
    * Watch a touch for a swipe and own it once one runs. Returns whether the swipe took the event.
@@ -70,8 +83,30 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
       MotionEvent.ACTION_DOWN -> return down(event)
       MotionEvent.ACTION_MOVE -> return move(event)
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return up(event)
+      MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == pointerId) return pointerUp(event)
     }
     return tracking || closingTouch
+  }
+
+  /*
+   * The finger of the swipe lifted while another one stays down. The row settles as on a lift, and
+   * the rest of the touch swipes nothing.
+   */
+  private fun pointerUp(event: MotionEvent): Boolean {
+    val swiping = tracking
+    if (swiping) {
+      tracking = false
+      track(event)
+      settle(velocity())
+    }
+    pointerId = MotionEvent.INVALID_POINTER_ID
+    return swiping
+  }
+
+  private fun velocity(): Float {
+    val tracker = velocityTracker ?: return 0f
+    tracker.computeCurrentVelocity(1000)
+    return if (host.horizontal) tracker.getYVelocity(pointerId) else tracker.getXVelocity(pointerId)
   }
 
   private fun down(event: MotionEvent): Boolean {
@@ -80,6 +115,7 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
     buttonTouch = false
     downX = event.x
     downY = event.y
+    pointerId = event.getPointerId(0)
     velocityTracker?.clear()
     track(event)
     val open = cell ?: return false
@@ -98,10 +134,14 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
   private fun move(event: MotionEvent): Boolean {
     if (closingTouch) return false
     if (buttonTouch) return false
+    val pointer = event.findPointerIndex(pointerId)
+    if (pointer < 0) return false
+    val x = event.getX(pointer)
+    val y = event.getY(pointer)
     track(event)
     if (!tracking) {
-      val crossDelta = cross(event.x, event.y) - cross(downX, downY)
-      val alongDelta = along(event.x, event.y) - along(downX, downY)
+      val crossDelta = cross(x, y) - cross(downX, downY)
+      val alongDelta = along(x, y) - along(downX, downY)
       // A list already scrolling under the finger keeps the touch.
       if (host.isScrolling) return false
       if (abs(crossDelta) <= touchSlop || abs(crossDelta) <= abs(alongDelta) || !begin(crossDelta)) return false
@@ -109,7 +149,7 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
       host.beginSwipe()
       startOffset = offset
     }
-    val translation = cross(event.x, event.y) - cross(downX, downY)
+    val translation = cross(x, y) - cross(downX, downY)
     val wasPast = pastFull
     if (cell == null) return true
     reveal.move(startOffset.toDouble(), translation.toDouble(), crossSize())
@@ -129,23 +169,15 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
         return true
       }
       track(event)
-      val tracker = velocityTracker
-      tracker?.computeCurrentVelocity(1000)
-      val velocity = if (tracker == null) {
-        0f
-      } else if (host.horizontal) {
-        tracker.yVelocity
-      } else {
-        tracker.xVelocity
-      }
-      settle(velocity)
+      settle(velocity())
       return true
     }
-    // A tap on the open row closes it.
+    // A tap on the open row closes it. The touch ends here for the rows and the hold that watched it.
     val open = cell
     if (open != null && !buttonTouch && event.actionMasked == MotionEvent.ACTION_UP &&
-      host.itemCellAt(event.x, event.y) === open
+      event.findPointerIndex(pointerId) >= 0 && host.itemCellAt(event.x, event.y) === open
     ) {
+      host.beginSwipe()
       close(true)
       return true
     }
@@ -270,6 +302,7 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
   private fun animateTo(target: Float) {
     stopAnimator()
     val swiped = cell ?: return
+    settleTarget = target
     animator = ValueAnimator.ofFloat(offset, target).apply {
       duration = ShadowListKitCore.SWIPE_DURATION_MS
       interpolator = DecelerateInterpolator()
@@ -278,6 +311,7 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
         override fun onAnimationEnd(animation: Animator) {
           if (animator !== animation) return
           animator = null
+          settleTarget = null
           if (cell === swiped && target == 0f) tearDown()
         }
       })
@@ -288,6 +322,7 @@ internal class ShadowListKitSwipeController(private val host: ShadowListKitSwipe
   private fun stopAnimator() {
     val running = animator ?: return
     animator = null
+    settleTarget = null
     running.cancel()
   }
 

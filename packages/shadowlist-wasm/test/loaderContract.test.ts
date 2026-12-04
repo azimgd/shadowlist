@@ -71,3 +71,72 @@ test('bytes instantiate through instantiateWasm, which every Emscripten reads', 
     'function'
   );
 });
+
+/*
+ * A list that connects first starts a load with no options. A page whose module is somewhere
+ * else then asks with its own, which must get its turn when the first attempt fails.
+ */
+test('a load asked another way runs after the attempt in flight fails', async () => {
+  const { ShadowListWasmLoader } =
+    await import('../dist/ShadowListWasmLoader.js');
+  const seen: { locateFile?: unknown }[] = [];
+  let installed = 0;
+  const loader = new ShadowListWasmLoader(
+    (options: { locateFile?: unknown }) => {
+      seen.push(options);
+      return options.locateFile
+        ? Promise.resolve('module')
+        : Promise.reject(new Error('not found'));
+    },
+    () => {
+      ++installed;
+    }
+  );
+  const own = loader.load();
+  const asked = loader.load({ locateFile: () => 'elsewhere' });
+  await assert.rejects(own);
+  await asked;
+  assert.equal(seen.length, 2);
+  assert.equal(typeof seen[1]!.locateFile, 'function');
+  assert.equal(installed, 1);
+});
+
+test('a load asked another way shares the attempt in flight when it works', async () => {
+  const { ShadowListWasmLoader } =
+    await import('../dist/ShadowListWasmLoader.js');
+  let created = 0;
+  const loader = new ShadowListWasmLoader(
+    () => {
+      ++created;
+      return Promise.resolve('module');
+    },
+    () => {}
+  );
+  await Promise.all([
+    loader.load(),
+    loader.load({ locateFile: () => 'elsewhere' }),
+  ]);
+  assert.equal(created, 1);
+});
+
+/*
+ * A caller with no options asks for the module however it comes, like a second part of a page
+ * that only waits for the load another part started with its own bytes.
+ */
+test('a load asked with no options is the attempt in flight', async () => {
+  const { ShadowListWasmLoader } =
+    await import('../dist/ShadowListWasmLoader.js');
+  let created = 0;
+  const loader = new ShadowListWasmLoader(
+    () => {
+      ++created;
+      return Promise.resolve('module');
+    },
+    () => {}
+  );
+  const asked = loader.load({ locateFile: () => 'elsewhere' });
+  assert.equal(loader.load(), asked);
+  assert.equal(loader.load({}), asked);
+  await asked;
+  assert.equal(created, 1);
+});

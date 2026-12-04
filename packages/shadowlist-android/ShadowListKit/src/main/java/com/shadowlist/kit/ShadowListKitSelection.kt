@@ -78,7 +78,7 @@ internal class ShadowListKitSelection(private val list: ShadowListKitListView) {
   }
 
   private fun highlightPending() {
-    val cell = list.itemCellAt(highlightX, highlightY) ?: return
+    val cell = list.selectableCellAt(highlightX, highlightY) ?: return
     if (list.delegate?.shouldHighlightItem(list, cell.index) == false) return
     cell.setHighlighted(true, false)
     highlightedCell = cell

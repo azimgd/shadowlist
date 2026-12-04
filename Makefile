@@ -5,8 +5,13 @@ YARN_ROOT := packages
 YARN := cd $(YARN_ROOT) && yarn
 
 CORE_TESTS := packages/shadowlist-core-tests
+UIKIT := packages/shadowlist-uikit
+APPKIT := packages/shadowlist-appkit
 
-.PHONY: install lint lint-fix typecheck test test-wasm build build-wasm clean format format-check docs-check check test-core format-native format-native-check lint-core
+# The simulator the UIKit kit's tests run on.
+IOS_SIMULATOR ?= platform=iOS Simulator,name=iPhone 16
+
+.PHONY: install lint lint-fix typecheck test test-wasm build build-wasm clean format format-check docs-check check test-core test-uikit test-appkit format-native format-native-check lint-core
 
 # JS pass-through targets
 
@@ -62,6 +67,13 @@ test-core:
 	cmake -S $(CORE_TESTS) -B $(CORE_TESTS)/build
 	cmake --build $(CORE_TESTS)/build
 	ctest --test-dir $(CORE_TESTS)/build --output-on-failure
+
+# The kits' XCTest suites. The UIKit kit needs an iOS simulator, the AppKit kit runs on this Mac.
+test-uikit:
+	cd $(UIKIT) && xcodebuild test -scheme ShadowListKitTests-Package -destination '$(IOS_SIMULATOR)'
+
+test-appkit:
+	cd $(APPKIT) && swift test
 
 # clang-tidy over the core, with the checks in .clang-tidy. It reads the compile database the
 # core tests' CMake project writes. On macOS the tools come from `brew install llvm`.

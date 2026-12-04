@@ -1373,6 +1373,68 @@ TEST(scroll_to_index_issued_while_scroll_to_end_is_pending_wins) {
   CHECK_EQ(container.state.scrollToRowTarget, UNDEFINED_INDEX);
 }
 
+/*
+ * An animated scroll to the end. The host animates there itself and holds corrections back until
+ * it lands. A row measured on the way starts a hold of the row then at the top, which the host
+ * never applies. The animation ends exactly on the end, and the landing command finds the view
+ * already there. The command still replaces the hold, or the hold would take the view back.
+ */
+TEST(scroll_to_end_that_lands_without_moving_replaces_a_hold_left_from_the_way) {
+  Fixture fixture;
+  std::vector<std::string> keys = keysFor(300);
+  Container container;
+  Virtualizer::update(container, inputFor(keys, 0.0, fixture));
+  measureRows(container, std::vector<double>(keys.size(), 100.0));
+  Virtualizer::update(container, inputFor(keys, 0.0, fixture));
+
+  double wayOffset = 5000.0;
+  Virtualizer::update(container, inputFor(keys, wayOffset, fixture));
+  Virtualizer::updateRowAtIndex(container, 10, {WINDOW_WIDTH, 160.0});
+  Virtualizer::update(container, inputFor(keys, wayOffset, fixture));
+  CHECK(container.state.operation.has_value());
+  CHECK_NEAR(container.revision.offsetY, wayOffset + 60.0, 0.5);
+
+  // The animation goes on. The hold is never echoed.
+  for (double offset : {9000.0, 15000.0, 22000.0}) {
+    Virtualizer::update(container, inputFor(keys, offset, fixture));
+  }
+  CHECK(container.state.operation.has_value());
+
+  double end = container.revision.contentHeight - WINDOW_HEIGHT;
+  container.scrollToEnd();
+  double offset = end;
+  for (int frame = 0; frame < 4; ++frame) {
+    Virtualizer::update(container, inputFor(keys, offset, fixture));
+    offset = container.revision.offsetY;
+  }
+  CHECK_NEAR(offset, end, 0.5);
+  CHECK(!container.state.pendingScrollToEnd);
+  CHECK(!container.state.operation.has_value());
+}
+
+/*
+ * Every row is deleted while the reader is scrolled down. What is left, like an empty state and
+ * the footer, fits the window, and the view goes back to the start to show it.
+ */
+TEST(deleting_every_row_below_the_offset_pulls_the_view_back) {
+  Fixture fixture;
+  std::vector<std::string> keys = keysFor(300);
+  Container container;
+  Virtualizer::update(container, inputFor(keys, 0.0, fixture));
+  measureRows(container, std::vector<double>(keys.size(), 100.0));
+
+  double offset = 320.0;
+  Virtualizer::update(container, inputFor(keys, offset, fixture));
+
+  std::vector<std::string> none;
+  for (int frame = 0; frame < 4; ++frame) {
+    Virtualizer::update(container, inputFor(none, offset, fixture));
+    offset = container.revision.offsetY;
+  }
+  CHECK_NEAR(offset, 0.0, 0.5);
+  CHECK(!container.state.operation.has_value());
+}
+
 TEST(content_shrinking_below_the_offset_pulls_the_view_back) {
   Fixture fixture;
   std::vector<std::string> keys = keysFor(300);

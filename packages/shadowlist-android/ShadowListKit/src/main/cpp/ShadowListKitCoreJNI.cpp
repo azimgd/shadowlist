@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <string>
 #include <utility>
@@ -77,6 +78,20 @@ struct SizeSpecCallbackException {};
 
 Peer* peerOf(jlong handle) {
   return reinterpret_cast<Peer*>(handle);
+}
+
+/*
+ * Raise a core error in Kotlin, unless a callback's own exception is already on its way there.
+ */
+void throwCoreError(JNIEnv* env, const char* message) {
+  if (env->ExceptionCheck()) {
+    return;
+  }
+  jclass errorClass = env->FindClass("java/lang/IllegalStateException");
+  if (errorClass != nullptr) {
+    env->ThrowNew(errorClass, message);
+    env->DeleteLocalRef(errorClass);
+  }
 }
 
 struct DragBoardPeer {
@@ -385,6 +400,8 @@ JNIEXPORT jlong JNICALL SHADOWLIST_KIT_JNI(nativeCreate)(JNIEnv* env, jobject th
   peer->driver.setMeasureRows(
     [peer](const std::vector<std::size_t>& indices, const std::vector<double>& crossSizes, std::vector<double>& sizes) {
       JNIEnv* env = peer->env;
+      // A row keeps the size it has until Kotlin gives one: a NaN is a row that was not measured.
+      std::fill(sizes.begin(), sizes.end(), std::nan(""));
       // A measure that threw leaves its exception pending. No JNI call may follow until runPasses returns.
       if (env == nullptr || peer->target == nullptr || env->ExceptionCheck() || indices.empty()) {
         return;
@@ -639,6 +656,17 @@ JNIEXPORT void JNICALL SHADOWLIST_KIT_JNI(nativeRunPasses)(JNIEnv* env, jobject 
     peer->driver.invalidateSizeSpecs();
     peer->env = nullptr;
     peer->target = nullptr;
+    return;
+  } catch (const std::exception& error) {
+    // An error of the core ends the pass as a Java exception instead of ending the process.
+    peer->env = nullptr;
+    peer->target = nullptr;
+    throwCoreError(env, error.what());
+    return;
+  } catch (...) {
+    peer->env = nullptr;
+    peer->target = nullptr;
+    throwCoreError(env, "the list core failed");
     return;
   }
   if (env->ExceptionCheck()) {

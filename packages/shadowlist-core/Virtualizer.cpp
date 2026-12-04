@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <mutex>
 
 namespace azimgd::shadowlist {
@@ -66,10 +67,55 @@ bool visitMeasuredRow(
   }
   return true;
 }
+
+/*
+ * A length the frame can lay rows out with: a number, and not below zero.
+ */
+bool isUsableLength(double length) {
+  return std::isfinite(length) && length >= 0.0;
+}
+
+/*
+ * Whether the frame's offsets and sizes are all numbers the passes can compare. One that is
+ * not would make every comparison against it false, and the range search would stop pruning.
+ */
+bool hasUsableGeometry(const FrameInput& input) {
+  return std::isfinite(input.offsetX) && std::isfinite(input.offsetY) && isUsableLength(input.windowWidth) &&
+         isUsableLength(input.windowHeight) && isUsableLength(input.headerSize) && isUsableLength(input.footerSize);
+}
 }
 
 void Virtualizer::update(Container& container, const FrameInput& input) {
   std::lock_guard<std::recursive_mutex> lock(container.coreMutex);
+
+  /*
+   * A host can report an offset or a size that is not a number, like a view measured before it
+   * has a frame. Run the frame on what the core already has for that value. The copy only
+   * happens on such a frame.
+   */
+  if (!hasUsableGeometry(input)) {
+    FrameInput usable = input;
+    if (!std::isfinite(usable.offsetX)) {
+      usable.offsetX = container.revision.offsetX;
+    }
+    if (!std::isfinite(usable.offsetY)) {
+      usable.offsetY = container.revision.offsetY;
+    }
+    if (!isUsableLength(usable.windowWidth)) {
+      usable.windowWidth = container.revision.windowWidth;
+    }
+    if (!isUsableLength(usable.windowHeight)) {
+      usable.windowHeight = container.revision.windowHeight;
+    }
+    if (!isUsableLength(usable.headerSize)) {
+      usable.headerSize = container.headerSize;
+    }
+    if (!isUsableLength(usable.footerSize)) {
+      usable.footerSize = container.footerSize;
+    }
+    update(container, usable);
+    return;
+  }
 
   // The keys may be borrowed from the caller. They are only valid during this call.
   KeyList inputKeys = input.getKeyList();
@@ -181,15 +227,23 @@ void Virtualizer::applyRowSpans(Container& container, const FrameInput& input) {
     return;
   }
   std::size_t columns = std::max<std::size_t>(1, container.numberOfColumns);
+  /*
+   * A single column never writes a cell width onto its rows, which keep the width the host
+   * measured. There the cell changed only when the layout it was placed with did.
+   */
+  bool singleTrackCrossChanged =
+    previousCross >= 0.0 &&
+    (cross != previousCross || container.numberOfColumns != state.previousLayoutNumberOfColumns ||
+     container.horizontal != state.previousLayoutHorizontal);
   bool any = false;
   bool changed = false;
   for (std::size_t index = 0; index < container.revision.rows.size(); ++index) {
     Row& row = container.revision.rows[index];
     std::size_t span = index < spans.size() ? std::clamp<std::size_t>(spans[index], 1, columns) : 1;
     any = any || span > 1;
-    double width = cross * static_cast<double>(span) / static_cast<double>(columns);
+    double width = spanCrossSize(cross, columns, span);
     double previousWidth = container.horizontal ? row.height : row.width;
-    bool crossChanged = previousWidth != width;
+    bool crossChanged = columns > 1 ? previousWidth != width : singleTrackCrossChanged;
     if (row.columnSpan == span && !crossChanged) {
       continue;
     }
@@ -239,7 +293,12 @@ void Virtualizer::applyFrameInput(Container& container, const FrameInput& input)
   container.followAppends = input.followAppends;
   container.horizontal = input.horizontal;
   container.numberOfColumns = input.numberOfColumns;
-  container.overscan = input.overscan;
+  /*
+   * The overscan multiplies the window size. Not a number or negative means none. An endless
+   * one is capped, or a window with no size yet would multiply it into something that is not
+   * a number.
+   */
+  container.overscan = input.overscan > 0.0 ? std::min(input.overscan, std::numeric_limits<double>::max()) : 0.0;
   container.headerSize = input.headerSize;
   container.footerSize = input.footerSize;
   // Compare first. An unchanged list costs no copy.
@@ -617,7 +676,10 @@ void Virtualizer::reconcileFrameKeys(
     }
     if (!previousLastKey.empty()) {
       std::size_t previousLastIndex = container.indexOfKey(previousLastKey);
-      if (previousLastIndex != UNDEFINED_INDEX && previousLastIndex + 1 < container.revision.rows.size()) {
+      // A scroll command asked for another place. Following the append would take the view from it.
+      if (
+        previousLastIndex != UNDEFINED_INDEX && previousLastIndex + 1 < container.revision.rows.size() &&
+        !scrollCommandOwnsOffset(container)) {
         container.state.pendingScrollToEnd = true;
       }
     }

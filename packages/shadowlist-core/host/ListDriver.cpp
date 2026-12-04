@@ -23,6 +23,12 @@ namespace {
 constexpr int MAX_MOUNT_PLAN_ROUNDS = 3;
 
 /*
+ * How far, in pixels, a list may rest from where the last reset aimed it and still count as
+ * not moved since. A host rounds the offset to a device pixel.
+ */
+constexpr double HELD_SHARE_SLACK = 1.0;
+
+/*
  * Runs of adjacent values in a sorted list of count values read through valueAt.
  */
 template <typename ValueAt>
@@ -508,6 +514,9 @@ double ListDriver::runCore(const PassInput& input, double offset, bool userScrol
      */
     if (rowAim_ && !core.hasPendingCommand()) {
       std::size_t index = core.indexOfKey(rowAim_->key);
+      if (rowAim_->share && index != UNDEFINED_INDEX) {
+        rowAim_->viewOffset = *rowAim_->share * core.getRowSize(index);
+      }
       double maxOffset = std::max(0.0, getContentAlong() - input.windowAlong);
       double aimed =
         rowTargetOffset(core, index, rowAim_->viewPosition, rowAim_->viewOffset, input.windowAlong, maxOffset);
@@ -732,8 +741,17 @@ bool ListDriver::measureSpan(std::size_t low, std::size_t high, std::size_t pinn
   Container& core = *core_;
   SizeBatch batch;
   if (!measureRows_) {
+    double growth = 0.0;
+    double end = core.getOffset() + core.getWindowSize() * (1.0 + settings_.overscan);
     for (std::size_t index = low; index <= high; ++index) {
+      // A tall row can push the rest of an estimated single-column range out of view.
+      // Commit the sizes collected so far; the next pass selects the corrected range.
+      if (settings_.numberOfColumns <= 1 && !settings_.inverted && index > low && getLeadingAt(index) + growth > end) {
+        break;
+      }
+      double previous = getExtentAt(index);
       measureIndex(index, batch);
+      growth += getExtentAt(index) - previous;
     }
     for (std::size_t extra : {pinned, aimed}) {
       if (extra != UNDEFINED_INDEX) {
@@ -759,6 +777,14 @@ bool ListDriver::measureSpan(std::size_t low, std::size_t high, std::size_t pinn
     for (std::size_t at = 0; at < measureIndices_.size(); ++at) {
       double along = measureSizes_[at];
       double cross = measureCrosses_[at];
+      // The host could not measure this row. It is asked again, a row marked for a remeasure too.
+      if (std::isnan(along)) {
+        const Row& row = core.revision.rows[measureIndices_[at]];
+        if (row.measured) {
+          remeasureKeys_.insert(row.key);
+        }
+        continue;
+      }
       batch.apply(core, measureIndices_[at], horizontal ? Size{along, cross} : Size{cross, along});
     }
   }
@@ -797,14 +823,31 @@ void ListDriver::measureIndex(std::size_t index, SizeBatch& batch) {
 
 void ListDriver::resetKeepingPosition() {
   /*
-   * The row at the viewport start keeps how far the viewport is into it. An inverted list
-   * resting at its end stays at the end.
+   * The row at the viewport start keeps the share of it that is above the viewport. Its size
+   * changes with the cross size, and a distance in pixels could reach past a row that got
+   * shorter and leave the list in a later row. Hosts rest on whole pixels, and a share read
+   * back on every frame of a live resize would drift, so a list that has not moved since the
+   * last reset keeps the share held then. An inverted list resting at its end stays at the end.
    */
   double offset = core_->getOffset();
   double windowAlong = core_->getWindowSize();
   bool holdEnd =
     settings_.inverted && getContentAlong() > windowAlong && offset >= getContentAlong() - windowAlong - 1.0;
   std::optional<AnchorState> anchor = getAnchorState(offset);
+  std::optional<double> share;
+  if (anchor && anchor->offset > 0.0) {
+    std::size_t index = core_->indexOfKey(anchor->key);
+    double size = index == UNDEFINED_INDEX ? 0.0 : core_->getRowSize(index);
+    if (size > 0.0) {
+      bool held = heldShare_ && heldShare_->key == anchor->key &&
+                  std::fabs(heldShare_->share * size - anchor->offset) < HELD_SHARE_SLACK;
+      share = held ? heldShare_->share : anchor->offset / size;
+    }
+  }
+  heldShare_.reset();
+  if (anchor && share) {
+    heldShare_ = HeldShare{anchor->key, *share};
+  }
   core_ = std::make_unique<Container>();
   installCallbacks();
   recordEdit({});
@@ -817,8 +860,9 @@ void ListDriver::resetKeepingPosition() {
   rowAim_.reset();
   if (holdEnd) {
     core_->scrollToEnd();
-  } else if (anchor) {
-    restoreAnchorState(*anchor);
+  } else if (anchor && restoreAnchorState(*anchor) && rowAim_) {
+    // The row has no size at the new cross size yet. The pass that measures it aims again.
+    rowAim_->share = share;
   }
 }
 

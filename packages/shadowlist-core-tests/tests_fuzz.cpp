@@ -285,7 +285,7 @@ TEST(fuzz_dataset_swaps_and_shrinks_stay_in_range) {
           host.failWith("shrink never settled");
         }
         checkFrame(host, true);
-        if (host.hostOffset > host.maxOffset() + FUZZ_TOLERANCE) {
+        if (restsPastEnd(host)) {
           host.failWith(
             "rests past the end after shrink: off=" + std::to_string(host.hostOffset) +
             " max=" + std::to_string(host.maxOffset()));
@@ -301,7 +301,7 @@ TEST(fuzz_dataset_swaps_and_shrinks_stay_in_range) {
           host.failWith("swap never settled");
         }
         checkFrame(host, true);
-        if (host.hostOffset > host.maxOffset() + FUZZ_TOLERANCE) {
+        if (restsPastEnd(host)) {
           host.failWith("rests past the end after swap: off=" + std::to_string(host.hostOffset));
         }
         if (host.inverted && host.hostOffset < host.maxOffset() - FUZZ_TOLERANCE) {
@@ -324,6 +324,68 @@ TEST(fuzz_dataset_swaps_and_shrinks_stay_in_range) {
           episode.reach("append");
           changeAndHold(host, withAppend(host, count), "append " + std::to_string(count));
         }
+      }
+    }
+  });
+}
+
+/*
+ * A plain list on a view that never brings itself back, like a UIScrollView whose content got
+ * shorter. Rows leave the end, the dataset is swapped for a shorter one, and the core alone has
+ * to bring the view back inside the content and cover it.
+ */
+TEST(fuzz_shorter_content_under_a_view_that_never_clamps_is_brought_back) {
+  const FuzzKinds kinds = {
+    {"scroll", "shrink", "delete tail", "swap", "append", "core shrink clamp"},
+    {"core maintain anchor"},
+  };
+  forEachFuzzSeed(__func__, 200, kinds, [](std::uint32_t seed, FuzzEpisode& episode) {
+    SimHost host(seed, episode);
+    host.clampsToContent = false;
+    host.header = chance(host.rng, 50) ? 0.0 : 90.0;
+    host.footer = chance(host.rng, 70) ? 0.0 : 60.0;
+    open(host, 30 + pickSize(host.rng, 0, 99));
+    auto settleInRange = [&](const std::string& what) {
+      host.commit(false);
+      checkFrame(host);
+      if (host.settle() < 0) {
+        host.failWith(what + " never settled");
+      }
+      checkFrame(host, true);
+      if (restsPastEnd(host)) {
+        host.failWith(
+          "rests past the end after " + what + ": off=" + std::to_string(host.hostOffset) +
+          " core=" + std::to_string(host.axisOffset()) + " max=" + std::to_string(host.maxOffset()));
+      }
+    };
+    for (int step = 0; step < 8; ++step) {
+      int roll = pickPercent(host.rng);
+      if (roll < 30) {
+        episode.reach("scroll");
+        // The end is where most of the content leaves from under the view.
+        double target = chance(host.rng, 50) ? host.maxOffset() : pickFraction(host.rng) * host.maxOffset();
+        scrollTo(host, target);
+      } else if (roll < 50) {
+        episode.reach("shrink");
+        std::size_t keep = std::min(pickSize(host.rng, 1, 5), host.keys.size());
+        host.keys.resize(keep);
+        host.note("shrink to " + std::to_string(keep) + " off=" + std::to_string(host.hostOffset));
+        settleInRange("shrink");
+      } else if (roll < 70) {
+        episode.reach("delete tail");
+        std::size_t gone = std::min(pickSize(host.rng, 1, 20), host.keys.size() - 1);
+        host.keys.resize(host.keys.size() - gone);
+        host.note("delete tail " + std::to_string(gone) + " off=" + std::to_string(host.hostOffset));
+        settleInRange("delete tail");
+      } else if (roll < 85) {
+        episode.reach("swap");
+        host.keys = host.makeKeys(pickSize(host.rng, 1, 30));
+        host.note("swap to " + std::to_string(host.keys.size()) + " off=" + std::to_string(host.hostOffset));
+        settleInRange("swap");
+      } else {
+        episode.reach("append");
+        std::size_t count = pickSize(host.rng, 20, 59);
+        changeAndHold(host, withAppend(host, count), "append " + std::to_string(count));
       }
     }
   });
@@ -608,7 +670,7 @@ TEST(fuzz_window_resizes_keep_the_reader) {
         host.failWith("window resize never settled");
       }
       checkFrame(host, true);
-      if (host.hostOffset > host.maxOffset() + FUZZ_TOLERANCE) {
+      if (restsPastEnd(host)) {
         host.failWith(
           "rests past the end after a resize: off=" + std::to_string(host.hostOffset) +
           " max=" + std::to_string(host.maxOffset()));
@@ -882,7 +944,7 @@ TEST(fuzz_lists_grow_from_small_and_shrink_back) {
     open(host, pickSize(host.rng, 0, 3));
 
     auto checkRange = [&](const std::string& what) {
-      if (host.hostOffset < -FUZZ_TOLERANCE || host.hostOffset > host.maxOffset() + FUZZ_TOLERANCE) {
+      if (host.hostOffset < -FUZZ_TOLERANCE || restsPastEnd(host)) {
         host.failWith(
           what + ": rests outside the range off=" + std::to_string(host.hostOffset) +
           " max=" + std::to_string(host.maxOffset()));
@@ -1009,7 +1071,7 @@ TEST(fuzz_inverted_header_and_footer_changes_keep_the_reader) {
         host.failWith("change never settled");
       }
       checkFrame(host, true);
-      if (host.hostOffset > host.maxOffset() + FUZZ_TOLERANCE) {
+      if (restsPastEnd(host)) {
         host.failWith("rests past the end");
       }
       /*

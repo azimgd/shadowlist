@@ -105,9 +105,16 @@ export function useRowSelection({
     (next: ReadonlyArray<string> | null | undefined) => {
       if (!next) return;
       const state = selectionStateRef.current;
-      state.keys = next;
       syncedRef.current.keys = next;
-      if (!state.controlled) setOwnSelectedKeys(next);
+      /*
+       * A controlled list keeps the keys it rendered until the parent passes new ones. A parent
+       * that turns the change down may not render again, and the next change must still start
+       * from its keys, not from the ones native holds now.
+       */
+      if (!state.controlled) {
+        state.keys = next;
+        setOwnSelectedKeys(next);
+      }
       state.onSelectionChange?.([...next]);
     },
     []

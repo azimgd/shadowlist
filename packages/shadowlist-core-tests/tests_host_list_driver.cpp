@@ -802,7 +802,48 @@ TEST(list_driver_reset_holds_a_row_whose_estimate_sits_at_the_offset) {
   host.driver.resetKeepingPosition();
   host.layout();
   CHECK(!host.settling);
-  CHECK_NEAR(host.offset - host.driver.getLeadingAt(3), 30.0, 0.01);
+  // A quarter of the row was above the viewport and still is.
+  CHECK_NEAR(host.offset - host.driver.getLeadingAt(3), 20.0, 0.01);
+}
+
+TEST(list_driver_reset_holds_the_same_part_of_a_row_that_changes_size) {
+  // The viewport starts most of the way through row 3, further in than the row is tall after.
+  double size = 120.0;
+  Host host(200);
+  host.driver.setMeasureRow([&size](std::size_t, const std::string&, double) { return size; });
+  host.settle();
+  host.scrollTo(3 * 120.0 + 90.0);
+  host.settle();
+  size = 80.0;
+  host.driver.resetKeepingPosition();
+  host.settle();
+  CHECK_EQ(host.topRow().first, std::size_t{3});
+  CHECK_NEAR(host.offset - host.driver.getLeadingAt(3), 60.0, 0.01);
+  // Back at the first size the list is where it began.
+  size = 120.0;
+  host.driver.resetKeepingPosition();
+  host.settle();
+  CHECK_EQ(host.topRow().first, std::size_t{3});
+  CHECK_NEAR(host.offset - host.driver.getLeadingAt(3), 90.0, 0.01);
+}
+
+TEST(list_driver_resets_on_every_frame_of_a_resize_do_not_drift) {
+  // The host rests on whole pixels, as a scroll view does. Each frame of the resize resets.
+  double size = 120.0;
+  Host host(200);
+  host.driver.setMeasureRow([&size](std::size_t, const std::string&, double) { return size; });
+  host.settle();
+  host.scrollTo(3 * 120.0 + 91.0);
+  host.settle();
+  for (double next : {113.0, 107.0, 101.0, 97.0, 89.0, 83.0, 79.0, 73.0, 83.0, 97.0, 107.0, 120.0}) {
+    size = next;
+    host.driver.resetKeepingPosition();
+    host.settle();
+    host.scrollTo(std::round(host.offset));
+    host.settle();
+    CHECK_NEAR(host.offset - host.driver.getLeadingAt(3), 91.0 / 120.0 * size, 0.51);
+  }
+  CHECK_NEAR(host.offset - host.driver.getLeadingAt(3), 91.0, 0.01);
 }
 
 TEST(list_driver_reset_measures_the_row_the_viewport_is_deep_into) {
@@ -1027,7 +1068,11 @@ TEST(list_driver_held_row_follows_its_key) {
 TEST(container_has_pending_command_while_a_scroll_command_runs) {
   Container probe;
   CHECK(!probe.hasPendingCommand());
+  // A command asked of a list with no rows waits for rows, not for frames.
   probe.scrollToEnd();
+  CHECK(!probe.hasPendingCommand());
+  std::vector<std::string> keys{"a", "b"};
+  Virtualizer::reconcileRows(probe, KeyList(keys));
   CHECK(probe.hasPendingCommand());
 }
 
@@ -1672,4 +1717,45 @@ TEST(list_driver_predictive_provider_uses_current_indices_after_key_moves) {
   CHECK_EQ(host.driver.getKeyAt(41), std::string("k40"));
   CHECK_EQ(host.driver.getExtentAt(41), 141.0);
   CHECK_EQ(host.driver.getExtentAt(0), 60.0);
+}
+
+TEST(list_driver_stops_measuring_when_a_tall_row_fills_the_window) {
+  ListSettings settings;
+  settings.estimatedRowSize = 100;
+  settings.overscan = 0;
+  Host host(1000, settings);
+  host.uniformSize = 1000;
+  host.layout();
+  CHECK_EQ(host.measures, std::size_t{1});
+  CHECK_EQ(host.driver.getExtentAt(0), 1000.0);
+  CHECK_EQ(host.offset, 0.0);
+}
+
+TEST(list_driver_a_row_its_host_could_not_measure_is_asked_again) {
+  Host host(1000);
+  bool fails = true;
+  std::size_t asked = 0;
+  host.driver.setMeasureRows(
+    [&](const std::vector<std::size_t>& indices, const std::vector<double>&, std::vector<double>& sizes) {
+      asked += indices.size();
+      for (std::size_t at = 0; at < indices.size(); ++at) {
+        sizes[at] = fails ? std::nan("") : 55.0;
+      }
+    });
+  host.layout();
+  CHECK(asked > 0);
+  CHECK_EQ(host.driver.getExtentAt(0), 120.0);
+  fails = false;
+  host.layout();
+  CHECK_EQ(host.driver.getExtentAt(0), 55.0);
+
+  // A marked row whose measure failed keeps its mark.
+  fails = true;
+  host.driver.markRemeasure({0});
+  host.layout();
+  CHECK_EQ(host.driver.getExtentAt(0), 55.0);
+  fails = false;
+  asked = 0;
+  host.layout();
+  CHECK_EQ(asked, std::size_t{1});
 }

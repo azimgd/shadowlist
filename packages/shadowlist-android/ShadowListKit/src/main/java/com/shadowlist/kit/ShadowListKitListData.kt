@@ -70,8 +70,12 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
    * gets its header and footer rows there, with keys from the core's ListSections.
    */
   private fun readRowKeys(next: ArrayList<String>): List<String> {
-    val source = list.dataSource ?: return emptyList()
     next.clear()
+    // A list without a data source has no rows.
+    val source = list.dataSource ?: run {
+      setPlainSections(0)
+      return next
+    }
     val sections = source as? Sections
     if (sections == null) {
       val count = max(0, source.numberOfItems(list))
@@ -161,7 +165,7 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
       state.batchNeedsReload()
       return
     }
-    if (list.dataSource == null) return
+    if (list.deferToPassEnd { reloadData() }) return
     val previousItems = itemKeys
     val next = spareKeys
     // The content version of every item now, which the next applyChanges compares against.
@@ -225,6 +229,7 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
       state.batchInserted(indices)
       return
     }
+    if (list.deferToPassEnd { insertItems(indices) }) return
     if (list.dataSource is Sections) {
       reloadData()
       return
@@ -258,6 +263,7 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
       state.batchDeleted(indices)
       return
     }
+    if (list.deferToPassEnd { deleteItems(indices) }) return
     if (list.dataSource is Sections) {
       reloadData()
       return
@@ -280,6 +286,7 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
       batchPayload = payload
       return
     }
+    if (list.deferToPassEnd { reloadItems(indices, payload) }) return
     val rows = indices.map(list::rowForItem).filter { it >= 0 }.toIntArray()
     reloadRows(rows, payload)
   }
@@ -303,6 +310,7 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
   }
 
   fun performBatchUpdates(updates: () -> Unit, completion: ((finished: Boolean) -> Unit)? = null) {
+    if (!state.isBatching && list.deferToPassEnd { performBatchUpdates(updates, completion) }) return
     state.beginBatch()
     try {
       updates()
@@ -420,12 +428,8 @@ internal class ShadowListKitListData(private val list: ShadowListKitListView) {
   }
 
   fun applyChanges(): ShadowListKitListChanges {
-    // Without a data source readRowKeys leaves the spare list as it was. Nothing is read, the same as reloadData.
-    if (list.dataSource ==
-      null
-    ) {
-      return ShadowListKitListChanges(IntArray(0), IntArray(0), IntArray(0), IntArray(0), IntArray(0))
-    }
+    // The diff is the caller's answer and cannot wait for the end of a pass like the other changes.
+    check(!list.isInLayoutPass) { "applyChanges called during a layout pass" }
     // readRowKeys fills the spare list. The keys held stay as they are until commitRowKeys.
     val previousItems = itemKeys
     val next = spareKeys

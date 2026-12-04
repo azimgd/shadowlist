@@ -277,7 +277,7 @@ inline int run(const std::string& program) {
   do {                                                                                                                 \
     double slt_a = (a);                                                                                                \
     double slt_b = (b);                                                                                                \
-    if (std::fabs(slt_a - slt_b) > (eps)) {                                                                            \
+    if (!(std::fabs(slt_a - slt_b) <= (eps))) {                                                                        \
       ::slt::fail(                                                                                                     \
         std::string("CHECK_NEAR failed: " #a " ~= " #b) + "  [" + ::slt::toStr(slt_a) + " vs " + ::slt::toStr(slt_b) + \
         ", eps " #eps "]  @ " __FILE__ ":" + std::to_string(__LINE__));                                                \

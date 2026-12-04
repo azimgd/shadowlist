@@ -1,0 +1,16 @@
+{
+  "name": "app-shadowfeed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
+  },
+  "dependencies": {
+    "nitro-core": "1.0.0-alpha.nightly.120.g33ef045b96c0",
+    "react-nitro-renderer": "0.0.1-alpha.16"
+  }
+}

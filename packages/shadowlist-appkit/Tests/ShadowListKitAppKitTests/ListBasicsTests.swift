@@ -131,6 +131,56 @@ final class ListBasicsTests: XCTestCase {
     XCTAssertEqual(cell.constraints.count, 4)
   }
 
+  func testMeasuringANewCellBreaksNoConstraint() {
+    /*
+     * Counts the constraints Auto Layout gives up on, through the call it makes on the view
+     * that holds the layout of the views in it.
+     */
+    final class Host: NSView {
+      var broken = 0
+
+      @objc(engine:willBreakConstraint:dueToMutuallyExclusiveConstraints:)
+      func engine(_ engine: AnyObject, willBreak constraint: NSLayoutConstraint, dueTo others: [NSLayoutConstraint]) {
+        broken += 1
+      }
+    }
+    let host = Host(frame: NSRect(x: 0, y: 0, width: 480, height: 400))
+    let cell = ShadowListKitListCell(reuseIdentifier: nil)
+    host.addSubview(cell)
+    let badge = NSView()
+    let label = NSTextField(wrappingLabelWithString: String(repeating: "Wrapped words in a row. ", count: 12))
+    for view in [badge, label] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(view)
+    }
+    NSLayoutConstraint.activate([
+      badge.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16),
+      badge.topAnchor.constraint(equalTo: cell.topAnchor, constant: 10),
+      badge.widthAnchor.constraint(equalToConstant: 40),
+      badge.heightAnchor.constraint(equalToConstant: 40),
+      badge.bottomAnchor.constraint(lessThanOrEqualTo: cell.bottomAnchor, constant: -10),
+      label.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 12),
+      label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+      label.topAnchor.constraint(equalTo: cell.topAnchor, constant: 10),
+      label.bottomAnchor.constraint(lessThanOrEqualTo: cell.bottomAnchor, constant: -10)
+    ])
+    // The cell has no size yet, which the badge and its padding do not fit.
+    let wide = cell.sizeThatFits(NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude))
+    XCTAssertEqual(badge.frame, NSRect(x: 16, y: 10, width: 40, height: 40))
+    let narrow = cell.sizeThatFits(NSSize(width: 160, height: CGFloat.greatestFiniteMagnitude))
+    XCTAssertGreaterThanOrEqual(wide.height, 60)
+    XCTAssertGreaterThan(narrow.height, wide.height)
+    // The cell keeps its measured size, which a later pass of its window lays out as well.
+    XCTAssertEqual(cell.frame.size, narrow)
+    cell.needsLayout = true
+    host.layoutSubtreeIfNeeded()
+    XCTAssertEqual(host.broken, 0)
+    // A pass at no size does break one, which shows the count sees them.
+    cell.setFrameSize(.zero)
+    host.layoutSubtreeIfNeeded()
+    XCTAssertGreaterThan(host.broken, 0)
+  }
+
   func testPrefetchReportsItemsAheadOfTheMountedOnes() {
     final class Prefetch: NSObject, ShadowListKitListViewPrefetchDataSource {
       var prefetched = IndexSet()

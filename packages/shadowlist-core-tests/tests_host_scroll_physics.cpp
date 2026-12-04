@@ -373,3 +373,51 @@ TEST(scroll_a_mouse_wheel_during_momentum_drops_the_momentum) {
   CHECK(physics.getPhase() == ScrollPhase::Idle);
   CHECK_NEAR(physics.getOffsetY(), 56, 1e-9);
 }
+
+TEST(scroll_a_mouse_wheel_that_moves_nothing_leaves_an_animation_running) {
+  ScrollPhysics physics = verticalPhysics();
+  physics.animateTo(0, 900, 0);
+  physics.step(100);
+  // A wheel across the only axis moves nothing here.
+  ScrollStep across = physics.wheel(momentumEvent(WheelPhase::None, SCROLL_WHEEL_LINE, 0), 108);
+  CHECK(!across.handled && !across.moved && !across.phaseChanged);
+  CHECK(physics.isAnimating());
+  CHECK(physics.needsFrames());
+  ScrollStep end = physics.step(SCROLL_ANIMATION_DURATION_MS);
+  CHECK(end.animationEnded);
+  CHECK_EQ(physics.getOffsetY(), 900.0);
+  CHECK(physics.getPhase() == ScrollPhase::Idle);
+}
+
+TEST(scroll_a_mouse_wheel_that_moves_nothing_leaves_a_snap_settling) {
+  ScrollPhysics physics = verticalPhysics();
+  physics.setSnapOffset([](double&, double& y) { y = std::round(y / 100.0) * 100.0; });
+  physics.wheel(gestureEvent(WheelPhase::Began, 0, 70), 0);
+  physics.wheel(gestureEvent(WheelPhase::Ended, 0, 0), 8);
+  double now = 8 + SCROLL_MOMENTUM_WAIT_MS;
+  physics.step(now);
+  CHECK(physics.getPhase() == ScrollPhase::Settling);
+  ScrollStep across = physics.wheel(momentumEvent(WheelPhase::None, SCROLL_WHEEL_LINE, 0), now + 8);
+  CHECK(!across.handled && !across.moved);
+  CHECK(physics.getPhase() == ScrollPhase::Settling);
+  CHECK(physics.needsFrames());
+  runFrames(physics, now + 8);
+  CHECK_EQ(physics.getOffsetY(), 100.0);
+  CHECK(physics.getPhase() == ScrollPhase::Idle);
+}
+
+TEST(scroll_a_mouse_wheel_that_moves_nothing_leaves_momentum_going) {
+  ScrollPhysics physics = verticalPhysics();
+  physics.wheel(gestureEvent(WheelPhase::Began, 0, 10), 0);
+  physics.wheel(gestureEvent(WheelPhase::Ended, 0, 0), 8);
+  physics.wheel(momentumEvent(WheelPhase::Began, 0, 30), 10);
+  CHECK(physics.getPhase() == ScrollPhase::Settling);
+  ScrollStep across = physics.wheel(momentumEvent(WheelPhase::None, SCROLL_WHEEL_LINE, 0), 18);
+  CHECK(!across.handled && !across.moved);
+  ScrollStep later = physics.wheel(momentumEvent(WheelPhase::Changed, 0, 30), 26);
+  CHECK(later.moved);
+  CHECK_NEAR(physics.getOffsetY(), 70, 1e-9);
+  physics.wheel(momentumEvent(WheelPhase::Ended, 0, 0), 34);
+  CHECK(physics.getPhase() == ScrollPhase::Idle);
+  CHECK(!physics.needsFrames());
+}

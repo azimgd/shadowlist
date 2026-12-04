@@ -117,6 +117,12 @@ export class ShadowListKitScrollGesture {
   private animationStart = 0;
   private animationDuration = 0;
 
+  /*
+   * Counts every stop. A step whose layout stopped the animation, or started another, sees the
+   * count moved and leaves the rest to that.
+   */
+  private animationStops = 0;
+
   constructor(private readonly list: ShadowListKitListView) {}
 
   attach(): void {
@@ -141,6 +147,7 @@ export class ShadowListKitScrollGesture {
     list.removeEventListener('pointercancel', this.onPointerUp);
     list.removeEventListener('wheel', this.onWheel);
     list.removeEventListener('scrollend', this.onScrollEnd);
+    this.unwatchRelease();
     this.stop();
     this.transition({ kind: 'rest' });
   }
@@ -172,7 +179,10 @@ export class ShadowListKitScrollGesture {
   };
 
   private onTouchEnd = (event: TouchEvent): void => {
-    if (event.touches.length > 0) return;
+    // A finger resting elsewhere on the page does not hold the list.
+    for (let at = 0; at < event.touches.length; ++at) {
+      if (this.list.contains(event.touches[at]!.target as Node)) return;
+    }
     this.endTracking();
     this.list.draggingEnded(this.isSettling);
     this.release();
@@ -185,6 +195,8 @@ export class ShadowListKitScrollGesture {
    * covers a lift that left the list still.
    */
   private release(): void {
+    // A command on its way goes on and ends the scroll itself, with its landing.
+    if (this.isAnimating) return;
     if (!this.isSettling) {
       this.settle();
       return;
@@ -206,11 +218,27 @@ export class ShadowListKitScrollGesture {
     if (event.pointerType !== 'mouse' || event.target !== this.list) return;
     this.beginGesture();
     this.track('keep');
+    this.watchRelease();
     this.list.draggingBegan();
   };
 
+  /*
+   * A press that began on the list can let go anywhere, and only the element under the pointer
+   * hears it. The window hears every release while a press holds the list.
+   */
+  private watchRelease(): void {
+    window.addEventListener('pointerup', this.onPointerUp, true);
+    window.addEventListener('pointercancel', this.onPointerUp, true);
+  }
+
+  private unwatchRelease(): void {
+    window.removeEventListener('pointerup', this.onPointerUp, true);
+    window.removeEventListener('pointercancel', this.onPointerUp, true);
+  }
+
   private onPointerUp = (event: PointerEvent): void => {
     if (event.pointerType !== 'mouse' || !this.isTracking) return;
+    this.unwatchRelease();
     this.endTracking();
     this.list.draggingEnded(this.isSettling);
     this.release();
@@ -369,9 +397,12 @@ export class ShadowListKitScrollGesture {
     const eased = easeOut(progress);
     const target = this.animationTarget?.() ?? Number.NaN;
     if (!Number.isNaN(target)) this.animationTo = target;
+    const stops = this.animationStops;
     this.list.scrollStep(
       this.animationFrom + (this.animationTo - this.animationFrom) * eased
     );
+    // The step's layout ran callbacks. One of them stopped this animation or began another.
+    if (stops !== this.animationStops) return;
     if (progress < 1) {
       this.animationFrame = requestAnimationFrame(this.step);
       return;
@@ -381,6 +412,7 @@ export class ShadowListKitScrollGesture {
   };
 
   stop(): void {
+    ++this.animationStops;
     if (this.animationFrame !== 0) cancelAnimationFrame(this.animationFrame);
     this.animationFrame = 0;
     if (this.isAnimating) this.transition(this.stateFor({ kind: 'still' }));

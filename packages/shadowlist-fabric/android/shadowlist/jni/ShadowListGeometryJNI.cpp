@@ -128,6 +128,22 @@ JNIEXPORT jdouble JNICALL SL_GEOMETRY_JNI(nativeSectionOverlayTranslation)(
   return position.visible ? position.translation : hidden;
 }
 
+JNIEXPORT jint JNICALL SL_GEOMETRY_JNI(
+  nativePinnedSectionPosition)(JNIEnv* env, jclass, jdoubleArray offsetsArray, jint count, jdouble offset) {
+  if (offsetsArray == nullptr || count <= 0 || env->GetArrayLength(offsetsArray) < count) {
+    return -1;
+  }
+  auto* offsets = static_cast<jdouble*>(env->GetPrimitiveArrayCritical(offsetsArray, nullptr));
+  if (offsets == nullptr) {
+    return -1;
+  }
+  // The overlay clamps a negative offset the same way.
+  std::size_t position = sl::pinnedSectionIndex(
+    static_cast<std::size_t>(count), std::max(offset, 0.0), [offsets](std::size_t at) { return offsets[at]; });
+  env->ReleasePrimitiveArrayCritical(offsetsArray, offsets, JNI_ABORT);
+  return position == sl::UNDEFINED_INDEX ? -1 : static_cast<jint>(position);
+}
+
 JNIEXPORT jint JNICALL
 SL_GEOMETRY_JNI(nativeNearestSnapOffsetPx)(JNIEnv* env, jclass, jfloatArray offsetsArray, jint count, jint targetPx) {
   if (offsetsArray == nullptr || count <= 0 || env->GetArrayLength(offsetsArray) < count) {

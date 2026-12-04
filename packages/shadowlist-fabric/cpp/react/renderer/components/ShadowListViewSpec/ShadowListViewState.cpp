@@ -34,6 +34,10 @@ azimgd::shadowlist::ScrollPatch scrollPatchFromSlots(const folly::dynamic& slots
   patch.commandAnimated = slot(PATCH_COMMAND_ANIMATED) != 0.0;
   patch.hasAnchorRequest = slot(PATCH_HAS_ANCHOR_REQUEST) != 0.0;
   patch.anchorRequestSequence = slot(PATCH_ANCHOR_REQUEST_SEQUENCE);
+  patch.hasStartReachedEnabled = slot(PATCH_HAS_START_REACHED_ENABLED) != 0.0;
+  patch.startReachedEnabled = slot(PATCH_START_REACHED_ENABLED) != 0.0;
+  patch.hasEndReachedEnabled = slot(PATCH_HAS_END_REACHED_ENABLED) != 0.0;
+  patch.endReachedEnabled = slot(PATCH_END_REACHED_ENABLED) != 0.0;
   return patch;
 }
 
@@ -240,6 +244,8 @@ MapBuffer ShadowListViewState::getMapBuffer() const {
   builder.putDouble(ShadowListStateKey::CONCEAL_GENERATION, concealGeneration_);
   builder.putDouble(ShadowListStateKey::ANIMATION_SEQUENCE, animationTargetSequence_);
   builder.putDouble(ShadowListStateKey::ANIMATION_OFFSET, animationTargetOffset_);
+  builder.putBool(ShadowListStateKey::ANIMATION_JUMPS, animationJumps_);
+  builder.putDouble(ShadowListStateKey::ANIMATION_FROM, animationFrom_);
   if (mountDriver_) {
     ShadowListMountDriver::registerHandle(mountDriver_);
     mountDriver_->setMountedGeometry({stickyIndices_, stickyOffsets_, stickySizes_, snapOffsets_});
@@ -267,6 +273,15 @@ void ShadowListViewState::applyPatch(const azimgd::shadowlist::ScrollPatch& patc
   }
   if (patch.hasEndReachedEnabled) {
     endReachedEnabled_ = patch.endReachedEnabled;
+  }
+  // A patch carries its drag event until the host sees it mounted. Take each event once.
+  if (patch.hasDragEvent && patch.dragEventSequence > dragEventSequence_) {
+    dragEventSequence_ = patch.dragEventSequence;
+    dragEventType_ = patch.dragEventType;
+    dragSourceKey_ = patch.dragSourceKey;
+    dragDestinationKey_ = patch.dragDestinationKey;
+    dragDestinationListId_ = patch.dragDestinationListId;
+    dragDestinationIndex_ = patch.dragDestinationIndex;
   }
 }
 

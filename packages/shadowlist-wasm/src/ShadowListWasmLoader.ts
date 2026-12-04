@@ -20,6 +20,7 @@ export interface ShadowListWasmModuleOptions {
  */
 export class ShadowListWasmLoader<T> {
   private loading: Promise<void> | null = null;
+  private loadingOptions: ShadowListWasmLoadOptions | undefined;
 
   constructor(
     private readonly create: (
@@ -29,7 +30,23 @@ export class ShadowListWasmLoader<T> {
   ) {}
 
   load(options?: ShadowListWasmLoadOptions): Promise<void> {
-    if (this.loading) return this.loading;
+    if (this.loading) {
+      const current = this.loadingOptions;
+      // A caller that names no way of its own has nothing to try next and shares the attempt.
+      if (
+        (options?.source === undefined && options?.locateFile === undefined) ||
+        (options?.source === current?.source &&
+          options?.locateFile === current?.locateFile)
+      ) {
+        return this.loading;
+      }
+      /*
+       * An attempt made another way is in flight, like the one a list starts by itself. Its
+       * module serves this caller too. When it fails, this caller's own way gets its turn.
+       */
+      return this.loading.catch(() => this.load(options));
+    }
+    this.loadingOptions = options;
     const attempt = new Promise<T>((resolve, reject) => {
       const source = options?.source;
       let moduleOptions: ShadowListWasmModuleOptions;

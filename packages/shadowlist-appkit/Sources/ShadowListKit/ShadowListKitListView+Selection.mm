@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -21,6 +22,24 @@ extern "C" const char ShadowListKitListViewSelectionLink = 0;
  * How long typed characters keep building one type select prefix.
  */
 static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
+
+/*
+ * The rows of keys for a run of selection changes. One key is searched for among the keys. A
+ * second one reads every key's row once, which keeps a change of many keys from searching the
+ * keys for each. A delegate call between two may change the data, and the rows are read again
+ * after it.
+ */
+struct ShadowListKitKeyRows {
+  std::unordered_map<std::string, std::size_t> rows;
+  NSUInteger version = 0;
+  std::size_t lookups = 0;
+  bool read = false;
+};
+
+@interface ShadowListKitListView (SelectionSteps)
+- (NSInteger)itemIndexOfKey:(const std::string&)key rows:(ShadowListKitKeyRows&)rows;
+- (void)userSelected:(const std::string&)key rows:(ShadowListKitKeyRows&)rows;
+@end
 
 // The class interface in ShadowListKitListView.h declares the public members implemented here.
 #pragma clang diagnostic push
@@ -112,6 +131,26 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
   const std::vector<std::string>& keys = _driver.getKeys();
   auto found = std::find(keys.begin(), keys.end(), key);
   return found == keys.end() ? NSNotFound : (NSInteger)(found - keys.begin());
+}
+
+- (NSInteger)itemIndexOfKey:(const std::string&)key rows:(ShadowListKitKeyRows&)rows
+{
+  if (rows.lookups++ == 0) {
+    return [self itemIndexOfKey:key];
+  }
+  if (!rows.read || rows.version != _structureVersion) {
+    const std::vector<std::string>& keys = _driver.getKeys();
+    rows.rows.clear();
+    rows.rows.reserve(keys.size());
+    for (std::size_t row = 0; row < keys.size(); ++row) {
+      // The first row of a key, the one a search finds.
+      rows.rows.emplace(keys[row], row);
+    }
+    rows.version = _structureVersion;
+    rows.read = true;
+  }
+  auto found = rows.rows.find(key);
+  return found == rows.rows.end() ? NSNotFound : [self itemForRow:(NSInteger)found->second];
 }
 
 - (BOOL)shouldSelectRow:(std::size_t)row
@@ -216,9 +255,10 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
   std::vector<std::string> deselected;
   _selection.selectRange(keys, deselected);
   [self userDeselected:deselected];
+  ShadowListKitKeyRows rows;
   for (const std::string& key : keys) {
     if (before.count(key) == 0 && _selection.contains(key)) {
-      [self userSelected:key];
+      [self userSelected:key rows:rows];
     }
   }
 }
@@ -245,8 +285,9 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
       added.push_back(std::move(key));
     }
   }
+  ShadowListKitKeyRows rows;
   for (const std::string& key : added) {
-    [self userSelected:key];
+    [self userSelected:key rows:rows];
   }
 }
 
@@ -281,20 +322,30 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
     _selection.setAnchor(keys.back());
   }
   [self userDeselected:deselected];
+  ShadowListKitKeyRows rows;
   for (const std::string& key : added) {
-    [self userSelected:key];
+    [self userSelected:key rows:rows];
   }
 }
 
 - (void)userSelected:(const std::string&)key
+{
+  ShadowListKitKeyRows rows;
+  [self userSelected:key rows:rows];
+}
+
+- (void)userSelected:(const std::string&)key rows:(ShadowListKitKeyRows&)rows
 {
   [self selectionChangedForAccessibility];
   ShadowListKitListCell *cell = [self mountedCellForKey:key];
   if (cell && !cell.isSelected) {
     [cell setSelected:YES animated:YES];
   }
-  NSInteger index = [self itemIndexOfKey:key];
-  if (index != NSNotFound && [_userDelegate respondsToSelector:@selector(listView:didSelectItemAtIndex:)]) {
+  if (![_userDelegate respondsToSelector:@selector(listView:didSelectItemAtIndex:)]) {
+    return;
+  }
+  NSInteger index = [self itemIndexOfKey:key rows:rows];
+  if (index != NSNotFound) {
     [_userDelegate listView:self didSelectItemAtIndex:index];
   }
 }
@@ -305,12 +356,13 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
     [self selectionChangedForAccessibility];
   }
   BOOL notifies = [_userDelegate respondsToSelector:@selector(listView:didDeselectItemAtIndex:)];
+  ShadowListKitKeyRows rows;
   for (const std::string& key : keys) {
     ShadowListKitListCell *cell = [self mountedCellForKey:key];
     if (cell.isSelected) {
       [cell setSelected:NO animated:YES];
     }
-    NSInteger index = notifies ? [self itemIndexOfKey:key] : NSNotFound;
+    NSInteger index = notifies ? [self itemIndexOfKey:key rows:rows] : NSNotFound;
     if (index != NSNotFound) {
       [_userDelegate listView:self didDeselectItemAtIndex:index];
     }
@@ -766,17 +818,58 @@ static const NSTimeInterval SHADOWLIST_KIT_TYPE_SELECT_TIMEOUT = 1.0;
 }
 
 /*
- * Scroll a row into view at the nearest edge. A row in view stays where it is.
+ * Scroll a row into view at the nearest edge. A row in view stays where it is. The pinned
+ * views cover the viewport's ends, and a row under one is not in view: it stops clear of them.
  */
 - (void)revealRow:(std::size_t)row
 {
   if (row >= _driver.getRowCount() || _windowAlong <= 0) {
     return;
   }
-  RevealEdge edge = revealEdge(_driver.getLeadingAt(row), _driver.getExtentAt(row), [self offset], _windowAlong);
-  if (edge != RevealEdge::None) {
-    [self scrollToRow:row viewPosition:edge == RevealEdge::Start ? 0 : 1 animated:NO];
+  CGFloat startCover = 0;
+  CGFloat endCover = 0;
+  [self pinnedCoverOfRow:row start:&startCover end:&endCover];
+  RevealEdge edge = revealEdge(
+    _driver.getLeadingAt(row), _driver.getExtentAt(row), [self offset] + startCover,
+    MAX(0, _windowAlong - startCover - endCover));
+  if (edge == RevealEdge::None) {
+    return;
   }
+  CGFloat cover = edge == RevealEdge::Start ? startCover : endCover;
+  if (cover <= 0) {
+    [self scrollToRow:row viewPosition:edge == RevealEdge::Start ? 0 : 1 animated:NO];
+    return;
+  }
+  // The command of scrollToRow:viewPosition:animated:, with the row held off the covered end.
+  [self stopScrolling];
+  _driver.scrollToRow(row, edge == RevealEdge::Start ? 0 : 1, edge == RevealEdge::Start ? -cover : cover);
+  [self transitionMountTo:ShadowListKitMountPhase::ViewportPending];
+  [self runCommandNow];
+  [self invalidateRestorableStateIfSettled];
+}
+
+/*
+ * How much of the viewport's start and end the pinned views cover over a row: the pinned header
+ * view or the section header pinned while the row is at the start, whichever reaches further,
+ * and the pinned footer view. A row that pins itself has no header over it.
+ */
+- (void)pinnedCoverOfRow:(std::size_t)row start:(CGFloat *)start end:(CGFloat *)end
+{
+  CGFloat leading = _stickyHeader && _headerView ? _headerSize : 0;
+  if (_driver.hasSticky() && row < _driver.getRowCount()) {
+    std::size_t active = _driver.activeStickyIndex(_driver.getLeadingAt(row));
+    if (active != UNDEFINED_INDEX && active != row && active < _driver.getRowCount()) {
+      CGFloat extent = (CGFloat)_driver.getExtentAt(active);
+      BOOL overlaid = active < _driver.getKeyCount() && _driver.getKeyAt(active) == _stickyHeaderOverlayKey;
+      if (_stickyHeaderOverlay && overlaid) {
+        NSSize size = _stickyHeaderOverlay.frame.size;
+        extent = _horizontal ? size.width : size.height;
+      }
+      leading = MAX(leading, extent);
+    }
+  }
+  *start = leading;
+  *end = _stickyFooter && _footerView ? _footerSize : 0;
 }
 
 /*

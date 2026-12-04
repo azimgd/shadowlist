@@ -208,6 +208,7 @@ enum class ShadowListKitViewabilityPhase { Idle, Updating, UpdatePending, Invali
   NSUInteger _layoutPasses;
   NSUInteger _corePasses;
   NSUInteger _mountPasses;
+  std::optional<std::size_t> _dequeueRow;
   NSMutableDictionary<NSString *, Class> *_cellClasses;
   NSMutableDictionary<NSString *, NSMutableArray<ShadowListKitListCell *> *> *_reusePool;
   std::vector<std::size_t> _prefetchRows;
@@ -557,8 +558,9 @@ enum class ShadowListKitViewabilityPhase { Idle, Updating, UpdatePending, Invali
  * updateHover hovers the item under the pointer again, after a layout pass moved the content.
  * updateEmphasis follows the window's key state and first responder. itemIndexOfKey: is the item
  * of a key, or NSNotFound. revealRow: scrolls a row into view at the nearest edge.
- * shouldSelectRow: asks the delegate whether a row's item can be selected. userSelectOnlyKeys:
- * selects exactly some keys for the reader, with delegate calls.
+ * pinnedCoverOfRow:start:end: is how much of the viewport's start and end the pinned views cover
+ * over a row. shouldSelectRow: asks the delegate whether a row's item can be selected.
+ * userSelectOnlyKeys: selects exactly some keys for the reader, with delegate calls.
  */
 @interface ShadowListKitListView (Selection)
 
@@ -569,6 +571,7 @@ enum class ShadowListKitViewabilityPhase { Idle, Updating, UpdatePending, Invali
 - (void)updateEmphasis;
 - (NSInteger)itemIndexOfKey:(const std::string&)key;
 - (void)revealRow:(std::size_t)row;
+- (void)pinnedCoverOfRow:(std::size_t)row start:(CGFloat *)start end:(CGFloat *)end;
 - (BOOL)shouldSelectRow:(std::size_t)row;
 - (void)userSelectOnlyKeys:(const std::vector<std::string>&)keys;
 
@@ -674,7 +677,8 @@ enum class ShadowListKitViewabilityPhase { Idle, Updating, UpdatePending, Invali
 /*
  * hasHeldRow says whether a row is held. UIScrollView's isDragging is the scroll gesture, not
  * this. cancelHeldRow puts a held row back without a move. adoptHeldCell: lifts the new cell a
- * reload gave the held row.
+ * reload gave the held row. dragAutoScrollTouch: is how far a point in the list's coordinates
+ * is into the viewport along the axis, past the leading inset, which the auto scroll reads.
  */
 @interface ShadowListKitListView (Drag)
 
@@ -685,6 +689,7 @@ enum class ShadowListKitViewabilityPhase { Idle, Updating, UpdatePending, Invali
 - (void)enableDragPress:(BOOL)enabled;
 - (void)applyDragShiftsAnimated:(BOOL)animated;
 - (std::vector<std::size_t>)mountedIndices;
+- (double)dragAutoScrollTouch:(CGPoint)point;
 
 @end
 

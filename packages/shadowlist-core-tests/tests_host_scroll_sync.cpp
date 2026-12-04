@@ -429,6 +429,8 @@ TEST(scroll_sync_animated_command_animates_to_the_estimate_then_lands) {
   CHECK(command.commandAnimated);
   CHECK_EQ(command.commandViewOffset, -20.0);
   CHECK_EQ(command.commandSequence, 1.0);
+  // It counts as on its way while it waits for the estimate, and until it lands.
+  CHECK(sync.isCommandAnimating());
 
   // The state with the estimate mounts. The view animates there once.
   MountedScroll estimated = restingState(0.0);
@@ -440,6 +442,7 @@ TEST(scroll_sync_animated_command_animates_to_the_estimate_then_lands) {
   sync.endMount();
   CHECK(action.kind == MountAction::Kind::Animate);
   CHECK_EQ(action.offsetY, 3200.0);
+  CHECK(!action.jumps);
   CHECK(sync.isLanding());
   sync.beginMount(estimated, live);
   CHECK(sync.correction(viewAt(0.0)).kind == MountAction::Kind::None);
@@ -462,7 +465,42 @@ TEST(scroll_sync_animated_command_animates_to_the_estimate_then_lands) {
   CHECK_EQ(landing->commandViewOffset, -20.0);
   CHECK_EQ(landing->commandSequence, 2.0);
   CHECK(!sync.isLanding());
+  CHECK(!sync.isCommandAnimating());
   CHECK(!sync.land(0.0, 3200.0).has_value());
+}
+
+/*
+ * A far animated command starts its animation where the state says, close to the target.
+ */
+TEST(scroll_sync_a_far_animated_command_jumps_before_it_animates) {
+  auto live = std::make_shared<LiveScroll>();
+  ScrollSync sync;
+  sync.beginMount(restingState(0.0), live);
+  sync.endMount();
+  sync.issueCommand({400, 0.0, 0.0, true}, 0.0, 0.0, false);
+
+  MountedScroll estimated = restingState(0.0);
+  estimated.commandSequence = 1.0;
+  estimated.animationSequence = 1.0;
+  estimated.animationOffset = 32000.0;
+  estimated.animationJumps = true;
+  estimated.animationFrom = 31200.0;
+  sync.beginMount(estimated, live);
+  MountAction action = sync.correction(viewAt(0.0));
+  sync.endMount();
+  CHECK(action.kind == MountAction::Kind::Animate);
+  CHECK(action.jumps);
+  CHECK_EQ(action.fromY, 31200.0);
+  CHECK_EQ(action.offsetY, 32000.0);
+
+  // The jump is a move of ours, and so are the animation's frames after it.
+  sync.arm(0.0, 31200.0, false);
+  FrameReport jump = sync.onScroll(frameAt(31200.0));
+  CHECK(!jump.userScrolled);
+  CHECK(sync.isLanding());
+  sync.arm(0.0, 32000.0, true);
+  CHECK(!sync.onScroll(frameAt(31600.0)).userScrolled);
+  CHECK(sync.onScroll(frameAt(32000.0)).landed);
 }
 
 /*
@@ -474,7 +512,9 @@ TEST(scroll_sync_a_finger_gives_an_animated_command_up) {
   sync.beginMount(restingState(0.0), live);
   sync.endMount();
   sync.issueCommand({40, 0.0, 0.0, true}, 0.0, 0.0, false);
+  CHECK(sync.isCommandAnimating());
   sync.disarm();
+  CHECK(!sync.isCommandAnimating());
 
   MountedScroll estimated = restingState(0.0);
   estimated.commandSequence = 1.0;
@@ -688,4 +728,104 @@ TEST(scroll_sync_stationary_clamp_does_not_reapply_an_unwritten_delta) {
   moving = viewAt(700.0, 1000.0);
   moving.moving = true;
   CHECK_EQ(mountAndWrite(sync, state, live, moving), 900.0);
+}
+
+TEST(scroll_sync_reached_flags_ride_along_on_every_update) {
+  auto live = std::make_shared<LiveScroll>();
+  ScrollSync sync;
+  sync.beginMount(restingState(0.0), live);
+  sync.endMount();
+
+  // Nothing is carried before JS sets a flag.
+  ScrollPatch before = sync.livePatch(0.0, 0.0);
+  CHECK(!before.hasStartReachedEnabled);
+  CHECK(!before.hasEndReachedEnabled);
+
+  sync.setEndReachedEnabled(false);
+  ScrollPatch set = sync.livePatch(0.0, 0.0);
+  CHECK(set.hasEndReachedEnabled);
+  CHECK(!set.endReachedEnabled);
+  CHECK(!set.hasStartReachedEnabled);
+
+  // A scroll frame that replaces that update, or is built on an older state, still holds it.
+  ScrollFrame frame = frameAt(400.0, SCROLL_PHASE_DRAGGING);
+  FrameReport report = sync.onScroll(frame);
+  CHECK(report.needsCommit);
+  CHECK(report.patch.hasEndReachedEnabled);
+  CHECK(!report.patch.endReachedEnabled);
+
+  sync.setStartReachedEnabled(false);
+  sync.setEndReachedEnabled(true);
+  ScrollPatch both = sync.livePatch(400.0, 0.0);
+  CHECK(both.hasStartReachedEnabled);
+  CHECK(!both.startReachedEnabled);
+  CHECK(both.hasEndReachedEnabled);
+  CHECK(both.endReachedEnabled);
+
+  // A view recycled into another list forgets them.
+  sync.reset();
+  CHECK(!sync.livePatch(0.0, 0.0).hasEndReachedEnabled);
+}
+
+TEST(scroll_sync_drag_event_rides_along_until_a_state_holding_it_mounts) {
+  auto live = std::make_shared<LiveScroll>();
+  ScrollSync sync;
+  sync.beginMount(restingState(0.0), live);
+  sync.endMount();
+  CHECK(!sync.livePatch(0.0, 0.0).hasDragEvent);
+
+  DragEvent start;
+  start.type = 1.0;
+  start.sourceKey = "row-3";
+  start.destinationKey = "row-3";
+  sync.issueDragEvent(start);
+  ScrollPatch sent = sync.livePatch(0.0, 0.0, true, SCROLL_PHASE_IDLE);
+  CHECK(sent.hasDragEvent);
+  CHECK_EQ(sent.dragEventSequence, 1.0);
+  CHECK_EQ(sent.dragEventType, 1.0);
+  CHECK(sent.dragSourceKey == "row-3");
+
+  // The edge scroll's frame replaces that update before it is applied. It holds the event too.
+  ScrollFrame frame = frameAt(30.0);
+  frame.commitEveryFrame = true;
+  FrameReport report = sync.onScroll(frame);
+  CHECK(report.needsCommit);
+  CHECK(report.patch.hasDragEvent);
+  CHECK_EQ(report.patch.dragEventSequence, 1.0);
+  CHECK(report.patch.dragSourceKey == "row-3");
+
+  // A mounted state without the event keeps it riding. One holding it ends that.
+  sync.beginMount(restingState(30.0), live);
+  sync.endMount();
+  CHECK(sync.livePatch(30.0, 0.0).hasDragEvent);
+  MountedScroll held = restingState(30.0);
+  held.dragEventSequence = 1.0;
+  sync.beginMount(held, live);
+  sync.endMount();
+  CHECK(!sync.livePatch(30.0, 0.0).hasDragEvent);
+}
+
+TEST(scroll_sync_drag_event_sequence_never_goes_back) {
+  auto live = std::make_shared<LiveScroll>();
+  ScrollSync sync;
+  MountedScroll state = restingState(0.0);
+  state.dragEventSequence = 4.0;
+  sync.beginMount(state, live);
+  sync.endMount();
+
+  DragEvent event;
+  event.type = 1.0;
+  event.sourceKey = "row-1";
+  sync.issueDragEvent(event);
+  CHECK_EQ(sync.livePatch(0.0, 0.0).dragEventSequence, 5.0);
+
+  // A state from before the event mounts again. The next event still goes past the previous one.
+  sync.beginMount(state, live);
+  sync.endMount();
+  event.type = 3.0;
+  sync.issueDragEvent(event);
+  ScrollPatch end = sync.livePatch(0.0, 0.0);
+  CHECK(end.hasDragEvent);
+  CHECK_EQ(end.dragEventSequence, 6.0);
+  CHECK_EQ(end.dragEventType, 3.0);
 }

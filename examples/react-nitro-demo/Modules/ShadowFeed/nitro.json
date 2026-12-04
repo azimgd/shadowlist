@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "shadowfeed"],
+  "apple": {
+    "moduleName": "ShadowFeed"
+  },
+  "android": {
+    "namespace": ["app", "shadowfeed"],
+    "cxxLibName": "ShadowFeed"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

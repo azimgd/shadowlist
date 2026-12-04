@@ -251,6 +251,23 @@ final class AnimationTests: XCTestCase {
     XCTAssertTrue(keys(fading).isEmpty)
   }
 
+  func testTurningAnimationsOffPutsAFadingCellBackInThePool() throws {
+    let harness = makeHarness()
+    let list = harness.list
+    let fading = try XCTUnwrap(list.cellForItem(at: 2) as? TestCell)
+    harness.source.keys.remove(at: 2)
+    list.deleteItems(at: IndexSet(integer: 2))
+    harness.layout()
+    XCTAssertFalse(fading.isHidden)
+    list.animatesChanges = false
+    XCTAssertTrue(fading.isHidden)
+    XCTAssertNil(fading.superview)
+    // The fade's end finds the cell gone and leaves it there.
+    spin(until: { false }, timeout: 0.5)
+    XCTAssertTrue(fading.isHidden)
+    XCTAssertNil(fading.superview)
+  }
+
   func testAMoveSlidesTheMovedItemAndTheItemsBetween() throws {
     let harness = makeHarness()
     let list = harness.list

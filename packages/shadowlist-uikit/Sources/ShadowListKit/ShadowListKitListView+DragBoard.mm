@@ -278,7 +278,7 @@ static void ShadowListKitSnapBoard(ShadowListKitDragBoard *board)
     return YES;
   }
   CGPoint content = [target convertPoint:finger fromView:self.window];
-  double touch = [target along:content] - [target offset] - [target leadingInset];
+  double touch = [target dragAutoScrollTouch:content];
   double offset = [target offset];
   double next = dragAutoScrollOffset(DRAG_AUTO_SCROLL_IOS, touch, target->_windowAlong, offset, [target maxOffset], dt);
   if (std::fabs(next - offset) >= 0.5) {

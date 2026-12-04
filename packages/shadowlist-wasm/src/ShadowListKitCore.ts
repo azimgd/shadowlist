@@ -61,6 +61,24 @@ function install(loaded: ShadowListKitModule) {
   constants.set(loaded.HEAPF64.subarray(at / 8, at / 8 + constants.length));
   loaded._free(at);
   wasmModule = loaded;
+  // Each waiter runs on its own, which keeps one that throws from failing the load.
+  for (const run of loadWaiters) queueMicrotask(run);
+  loadWaiters.clear();
+}
+
+/*
+ * What runs once the module has loaded, whichever load attempt brings it. A list connected
+ * before that waits here, which a load that failed and a later one that worked both reach.
+ */
+const loadWaiters = new Set<() => void>();
+
+export function awaitShadowListKitLoaded(run: () => void): void {
+  if (wasmModule) queueMicrotask(run);
+  else loadWaiters.add(run);
+}
+
+export function forgetShadowListKitLoaded(run: () => void): void {
+  loadWaiters.delete(run);
 }
 
 /*
@@ -98,6 +116,10 @@ export function easeOut(t: number): number {
  * The scratch area with room for bytes, 8 byte aligned.
  */
 function reserve(bytes: number): number {
+  // A size that is not a number would compare false below and leave the area with no room.
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    throw new RangeError(`Cannot reserve ${bytes} bytes`);
+  }
   if (bytes <= scratchBytes) return scratch;
   const loaded = wasm();
   if (scratch !== 0) loaded._free(scratch);
@@ -124,6 +146,17 @@ function takeInts(pointer: number): Int32Array {
 }
 
 /*
+ * The key when it is a string. Another value, like a numeric id from a page without types, has
+ * no length to pack by and would cross as an empty key.
+ */
+export function requireKey(key: string): string {
+  if (typeof key !== 'string') {
+    throw new TypeError(`A key must be a string, got ${typeof key}`);
+  }
+  return key;
+}
+
+/*
  * The bytes keys from until to need at most when packed: their ends, then UTF-8 of at most
  * three bytes per UTF-16 unit.
  */
@@ -134,7 +167,7 @@ function packedBytes(
 ): number {
   let length = 0;
   for (let position = from; position < to; ++position) {
-    length += keys[position]!.length;
+    length += requireKey(keys[position]!).length;
   }
   return align((to - from) * 4) + length * 3;
 }
@@ -707,7 +740,7 @@ export class ShadowListKitCore {
   }
 
   indexOfKey(key: string): number {
-    const at = reserve(key.length * 3);
+    const at = reserve(requireKey(key).length * 3);
     const length = putKey(key, at);
     return wasm()._ShadowListKitCore_nativeIndexOfKey(this.handle, at, length);
   }
@@ -832,7 +865,7 @@ export class ShadowListKitCore {
   }
 
   restoreAnchorState(key: string, offset: number): boolean {
-    const at = reserve(key.length * 3);
+    const at = reserve(requireKey(key).length * 3);
     const length = putKey(key, at);
     return (
       wasm()._ShadowListKitCore_nativeRestoreAnchorState(
@@ -1022,6 +1055,8 @@ export class ShadowListKitListState {
       }
       return null;
     }
+    // A diff needs the module. Without it this throws before the state takes anything.
+    wasm();
     this.holdKeys(previous);
     return this.sendKeys(core, next, splice, change);
   }
@@ -1113,17 +1148,22 @@ export class ShadowListKitListState {
    */
   private holdKeys(keys: ReadonlyArray<string>): void {
     if (this.holdsKeys) return;
-    this.holdsKeys = true;
+    // Before the module loads this throws, and the keys and the versions go on waiting.
+    wasm();
     const pending = this.pendingRecord;
-    this.pendingRecord = null;
+    // Both sends go or neither does, which a key that cannot cross would otherwise split.
+    for (const key of keys) requireKey(key);
+    for (const key of pending?.keys ?? []) requireKey(key);
     let held: ReadonlyArray<string> = [];
     if (pending) {
       this.sendKeys(null, pending.keys, keySplice([], pending.keys), {
         record: pending.versions,
       });
+      this.pendingRecord = null;
       held = pending.keys;
     }
     this.sendKeys(null, keys, keySplice(held, keys), {});
+    this.holdsKeys = true;
   }
 
   /*

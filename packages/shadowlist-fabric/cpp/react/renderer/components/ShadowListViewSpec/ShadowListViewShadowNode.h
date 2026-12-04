@@ -72,6 +72,23 @@ struct ShadowListViewGeometryCache {
   double animationOffset = 0.0;
 
   /*
+   * Whether that command is far and its animation starts at animationFrom, close to where it
+   * lands, see commandApproachOffset.
+   */
+  bool animationJumps = false;
+  double animationFrom = 0.0;
+
+  /*
+   * A far animated command to an offset waits here for its estimate. JS was asked to mount the
+   * rows at its target, see ShadowListMountDriver::requestSeed, and answers with a
+   * mountedGeneration other than animationWaitGeneration. The layout pass that sees the answer
+   * publishes the estimate. 0 when nothing waits.
+   */
+  double animationWaitSequence = 0.0;
+  int animationWaitGeneration = 0;
+  double animationWaitOffset = 0.0;
+
+  /*
    * The newest anchor request answered with onAnchorState.
    */
   double anchorRequestSequence = 0.0;
@@ -131,6 +148,15 @@ struct ShadowListViewGeometryCache {
     std::shared_ptr<const Props> concealedProps;
   };
   azimgd::shadowlist::ConcealTracker<ConcealedProps> concealedRows;
+
+  /*
+   * The newest scroll command the hidden rows were shown for, and whether the next layout pass
+   * shows them. A command takes the view to its own rows. The ones JS mounted for it were first
+   * measured before the place the view left and got hidden there, and they are the rows the
+   * view lands on.
+   */
+  double revealedCommandSequence = 0.0;
+  bool revealConcealedRows = false;
 };
 
 class ShadowListViewShadowNode final : public ConcreteViewShadowNode<
@@ -162,6 +188,27 @@ public:
   const std::shared_ptr<azimgd::shadowlist::Container>& getContainerManager() const { return containerManager_; }
 
   std::vector<std::string> getMountedRowKeys() const;
+
+  /*
+   * The rows whose cells the node holds, ascending. A node cloned for a state update has the
+   * cells of the tree it was cloned from.
+   */
+  std::vector<std::size_t> getMountedRows(const azimgd::shadowlist::Container& core) const;
+
+  /*
+   * Build this clone on the newest committed state when its own is behind it. Fabric only
+   * moves a state on that it marked obsolete, and one a layout pass or a live report wrote
+   * onto a clone never is. React keeps cloning from that clone, and its state would come back
+   * with every React commit and undo the host's and the core's newer writes. A clone Fabric
+   * built for a state update keeps the state it was given. Returns whether the state changed.
+   */
+  bool adoptCommittedState();
+
+  /*
+   * Write the host's live scroll report into the node's state when it is newer than the state.
+   * Returns whether it did.
+   */
+  bool takeLiveScrollReport();
 
   /* Called under the core lock, after Yoga has supplied the currently requested rows. */
   bool hasPendingCommand() const;
@@ -269,6 +316,13 @@ private:
    * Geometry from the core to publish, shared across this list's clones.
    */
   std::shared_ptr<ShadowListViewGeometryCache> geometryCache_;
+
+  /*
+   * The committed state this node's state was built on, and whether Fabric gave this clone
+   * its state, as it does for a state update. See adoptCommittedState.
+   */
+  State::Shared committedBasis_;
+  bool stateAssigned_ = false;
 
   /*
    * Set while layout() writes its own frames into the tree. replaceChild then doesn't

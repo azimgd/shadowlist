@@ -104,9 +104,12 @@
         list.dataSource = {
           numberOfItems: () => state.ids.length,
           keyForItem: (_, index) => `k${state.ids[index]}`,
-          sizeForItem: options.sized
-            ? (_, index) => rowSize(state.ids[index])
-            : undefined,
+          // crossSized rows grow as the list narrows, like wrapping text.
+          sizeForItem: options.crossSized
+            ? (_, index, cross) => Math.round(32000 / cross)
+            : options.sized
+              ? (_, index) => rowSize(state.ids[index])
+              : undefined,
           cellForItem: (view, index) => {
             if (options.nested && state.ids[index] % 5 === 0) {
               return view.dequeueReusableCell('nested');

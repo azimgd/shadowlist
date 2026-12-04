@@ -90,7 +90,7 @@ inline bool axisCommit(AxisHost& host, bool ownWrite) {
   ContainerStateUpdate state = core.resolveStateUpdate(
     host.stateOffset, host.stateOffset, core.revision.contentWidth, core.revision.contentHeight);
   double maxOffset = host.maxOffset();
-  if (host.hostOffset > maxOffset) {
+  if (host.clampsToContent && host.hostOffset > maxOffset) {
     host.hostOffset = maxOffset;
   }
   if (state.changed) {
@@ -99,7 +99,8 @@ inline bool axisCommit(AxisHost& host, bool ownWrite) {
   if (state.applyOffset && !host.withholdWrite(state)) {
     host.echoedToken = state.commitToken;
     host.echoedRevision = state.commitRevision;
-    double applied = std::min(std::max(host.horizontal ? state.offsetX : state.offsetY, 0.0), maxOffset);
+    double written = host.horizontal ? state.offsetX : state.offsetY;
+    double applied = host.clampsToContent ? std::min(std::max(written, 0.0), maxOffset) : written;
     if (std::fabs(applied - host.hostOffset) >= 0.01) {
       host.hostOffset = applied;
     }

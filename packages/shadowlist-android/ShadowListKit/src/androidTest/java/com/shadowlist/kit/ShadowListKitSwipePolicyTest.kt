@@ -21,7 +21,9 @@ class ShadowListKitSwipePolicyTest {
     var trailingCalls = 0
     var performed = 0
     var provider: ((ShadowListKitListView) -> Unit)? = null
-    override fun numberOfItems(listView: ShadowListKitListView): Int = 1
+    var count = 1
+    var onPerform: (() -> Unit)? = null
+    override fun numberOfItems(listView: ShadowListKitListView): Int = count
     override fun keyForItem(listView: ShadowListKitListView, index: Int): String = key
     override fun cellForItem(listView: ShadowListKitListView, index: Int): ShadowListKitListCell =
       listView.dequeueReusableCell("row")
@@ -39,6 +41,7 @@ class ShadowListKitSwipePolicyTest {
               done
             ->
             performed++
+            onPerform?.invoke()
             done(true)
           }
         )
@@ -62,7 +65,11 @@ class ShadowListKitSwipePolicyTest {
     override fun sizeForHeaderInSection(listView: ShadowListKitListView, section: Int, crossSize: Int): Int = 20
   }
 
-  private fun attached(rows: Rows = Rows(), body: (ShadowListKitListView, ShadowListKitListCell, Rows) -> Unit) {
+  private fun attached(
+    rows: Rows = Rows(),
+    later: ((ShadowListKitListView) -> Unit)? = null,
+    body: (ShadowListKitListView, ShadowListKitListCell, Rows) -> Unit
+  ) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val activity = instrumentation.startActivitySync(
       Intent().setClassName(
@@ -84,6 +91,7 @@ class ShadowListKitSwipePolicyTest {
       }
       instrumentation.waitForIdleSync()
       instrumentation.runOnMainSync { body(list, requireNotNull(list.cellForItem(0)), rows) }
+      later?.invoke(list)
     } finally {
       instrumentation.runOnMainSync { activity.finish() }
     }
@@ -155,5 +163,85 @@ class ShadowListKitSwipePolicyTest {
     assertFalse(list.swipe.performAccessibilityAction(header, 0))
     assertEquals(0, rows.leadingCalls)
     assertEquals(0, rows.trailingCalls)
+  }
+
+  private fun touch(list: ShadowListKitListView, action: Int, x: Float, down: Long) {
+    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, 30f, 0)
+    try {
+      list.dispatchTouchEvent(event)
+    } finally {
+      event.recycle()
+    }
+  }
+
+  @Test fun a_full_swipe_that_deletes_its_row_keeps_the_row_out() = attached { list, _, rows ->
+    var stayedOut = false
+    rows.onPerform = {
+      rows.count = 0
+      list.deleteItems(intArrayOf(0))
+      stayedOut = list.swipe.isOpen
+    }
+    val down = SystemClock.uptimeMillis()
+    touch(list, MotionEvent.ACTION_DOWN, 10f, down)
+    touch(list, MotionEvent.ACTION_MOVE, 290f, down)
+    touch(list, MotionEvent.ACTION_UP, 290f, down)
+    assertEquals(1, rows.performed)
+    assertTrue(stayedOut)
+  }
+
+  @Test fun a_tap_that_closes_an_open_row_lifts_no_row_after_it() {
+    var held = true
+    attached(
+      later = { list ->
+        // A hold the tap left waiting would lift the row once the press duration passed.
+        SystemClock.sleep(ShadowListKitCore.PRESS_DURATION_MS * 3)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+          held = list.hasHeldRow
+          list.drag.reset()
+        }
+      }
+    ) { list, _, _ ->
+      list.reorderEnabled = true
+      val down = SystemClock.uptimeMillis()
+      touch(list, MotionEvent.ACTION_DOWN, 20f, down)
+      touch(list, MotionEvent.ACTION_MOVE, 150f, down)
+      touch(list, MotionEvent.ACTION_UP, 150f, down)
+      assertTrue(list.swipe.isOpen)
+      val tap = SystemClock.uptimeMillis()
+      touch(list, MotionEvent.ACTION_DOWN, 280f, tap)
+      touch(list, MotionEvent.ACTION_UP, 280f, tap)
+    }
+    assertFalse(held)
+  }
+
+  private class HeldRows : Rows() {
+    var longPresses = 0
+    override fun didLongPressItem(listView: ShadowListKitListView, index: Int): Boolean {
+      longPresses++
+      return true
+    }
+  }
+
+  @Test fun a_hold_the_delegate_took_swipes_no_row_when_the_finger_moves_on() {
+    val rows = HeldRows()
+    var down = 0L
+    var opened = true
+    attached(
+      rows,
+      later = { list ->
+        SystemClock.sleep(ShadowListKitCore.PRESS_DURATION_MS * 3)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+          touch(list, MotionEvent.ACTION_MOVE, 150f, down)
+          opened = list.swipe.isOpen
+          touch(list, MotionEvent.ACTION_UP, 150f, down)
+        }
+      }
+    ) { list, _, _ ->
+      down = SystemClock.uptimeMillis()
+      touch(list, MotionEvent.ACTION_DOWN, 20f, down)
+    }
+    assertEquals(1, rows.longPresses)
+    assertFalse(opened)
+    assertEquals(0, rows.leadingCalls)
   }
 }

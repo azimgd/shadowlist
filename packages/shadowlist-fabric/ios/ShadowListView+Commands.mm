@@ -3,6 +3,8 @@
 #import "ShadowListCellView.h"
 #import "ShadowListMacScrollView.h"
 
+#include "ShadowListMountDriver.h"
+
 #include <cmath>
 
 using namespace facebook::react;
@@ -80,10 +82,9 @@ using namespace facebook::react;
     return;
   }
 
-  auto patch = [self livePatch];
-  patch.hasStartReachedEnabled = true;
-  patch.startReachedEnabled = enabled;
-  [self commitStatePatch:patch];
+  // Every later update carries the flag. A scroll frame merged over this one keeps it.
+  _scrollSync.setStartReachedEnabled(enabled);
+  [self commitStatePatch:[self livePatch]];
 }
 
 - (void)setEndReachedEnabled:(BOOL)enabled
@@ -92,10 +93,8 @@ using namespace facebook::react;
     return;
   }
 
-  auto patch = [self livePatch];
-  patch.hasEndReachedEnabled = true;
-  patch.endReachedEnabled = enabled;
-  [self commitStatePatch:patch];
+  _scrollSync.setEndReachedEnabled(enabled);
+  [self commitStatePatch:[self livePatch]];
 }
 
 #pragma mark - Scroll commands
@@ -159,6 +158,13 @@ using namespace facebook::react;
     [self commitScrollCommand:command];
     return;
   }
+  /*
+   * The write below stops a fling or an animated command's animation without their end
+   * callbacks. End the momentum JS heard begin, and give the animated command up, or it would
+   * wait for its landing and hold every correction back.
+   */
+  [self yieldMomentum];
+  _scrollSync.momentumStopped();
   // Scroll straight to the offset. The core learns the new position from the scroll report.
   CGPoint contentOffset =
     _horizontal ? CGPointMake(offset, _scrollView.contentOffset.y) : CGPointMake(_scrollView.contentOffset.x, offset);
@@ -240,6 +246,21 @@ using namespace facebook::react;
   }
 }
 
+/*
+ * Something other than a finger or a new command takes the view, like a scroll to top or a row
+ * drag. An animated command still on its way never lands, and JS unmounts the rows it mounted
+ * at the target. Call before the ScrollSync forgets the command.
+ */
+- (void)giveUpAnimatedCommand
+{
+  if (!_state || !_scrollSync.isCommandAnimating()) {
+    return;
+  }
+  if (const auto& driver = _state->getData().mountDriver_) {
+    driver->releaseSeed();
+  }
+}
+
 #pragma mark - Swipe actions
 
 /*
@@ -313,6 +334,7 @@ using namespace facebook::react;
 #if !TARGET_OS_OSX
   // macOS has no pull to refresh, and JS holds no data there.
   [self transitionRefresh:SLRefreshEvent::Await];
+  [self endPulledRefresh];
   [self checkRefreshSettle];
 #endif
 }

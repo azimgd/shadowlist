@@ -62,6 +62,73 @@ TEST(command_target_stays_inside_the_scroll_range) {
   CHECK(!commandTargetOffset(core, UNDEFINED_INDEX, 0.0, 0.0).has_value());
 }
 
+namespace {
+
+std::vector<std::size_t> rowsFrom(std::size_t low, std::size_t high) {
+  std::vector<std::size_t> rows;
+  for (std::size_t index = low; index <= high; ++index) {
+    rows.push_back(index);
+  }
+  return rows;
+}
+
+}
+
+TEST(a_far_animated_command_starts_within_a_window_of_its_target) {
+  Container core;
+  layOut(core, 100, 0.0);
+  // The rows on screen and the rows mounted for the command, up to row 40 on the way in.
+  std::vector<std::size_t> mounted = rowsFrom(0, 10);
+  for (std::size_t index : rowsFrom(40, 70)) {
+    mounted.push_back(index);
+  }
+  auto forward = commandApproachOffset(core, 0.0, 5000.0, mounted);
+  CHECK(forward.has_value());
+  CHECK_NEAR(*forward, 5000.0 - WINDOW_HEIGHT, 0.01);
+  // Coming from below, the window before the landing lies past the target.
+  auto backward = commandApproachOffset(core, 9000.0, 4200.0, rowsFrom(40, 70));
+  CHECK(backward.has_value());
+  CHECK_NEAR(*backward, 4200.0 + WINDOW_HEIGHT, 0.01);
+}
+
+TEST(a_far_animated_command_starts_no_further_than_its_mounted_rows) {
+  Container core;
+  layOut(core, 100, 0.0);
+  auto forward = commandApproachOffset(core, 0.0, 5000.0, rowsFrom(46, 70));
+  CHECK(forward.has_value());
+  CHECK_NEAR(*forward, 4600.0, 0.01);
+  auto backward = commandApproachOffset(core, 9000.0, 3000.0, rowsFrom(26, 41));
+  CHECK(backward.has_value());
+  CHECK_NEAR(*backward, 4200.0 - WINDOW_HEIGHT, 0.01);
+  // The content past the last row is the end of the list, not rows still to mount.
+  double maxOffset = 100 * ROW_HEIGHT - WINDOW_HEIGHT;
+  auto end = commandApproachOffset(core, 0.0, maxOffset, rowsFrom(85, 99));
+  CHECK(end.has_value());
+  CHECK_NEAR(*end, 8500.0, 0.01);
+}
+
+TEST(a_command_animates_the_whole_way_when_close_or_over_rows_not_mounted) {
+  Container core;
+  layOut(core, 100, 0.0);
+  CHECK(!commandApproachOffset(core, 0.0, FAR_COMMAND_WINDOWS * WINDOW_HEIGHT, rowsFrom(0, 40)).has_value());
+  // The target's rows are not mounted, or too few of them to fill its window.
+  CHECK(!commandApproachOffset(core, 0.0, 5000.0, rowsFrom(0, 10)).has_value());
+  CHECK(!commandApproachOffset(core, 0.0, 5000.0, rowsFrom(50, 54)).has_value());
+  // Rows mounted only from the target on leave nothing to animate over.
+  CHECK(!commandApproachOffset(core, 0.0, 5000.0, rowsFrom(50, 70)).has_value());
+}
+
+TEST(the_row_at_an_offset_covers_it) {
+  Container core;
+  layOut(core, 100, 0.0);
+  CHECK_EQ(rowIndexAtOffset(core, 0.0), std::size_t{0});
+  CHECK_EQ(rowIndexAtOffset(core, 2000.0), std::size_t{20});
+  CHECK_EQ(rowIndexAtOffset(core, 2099.0), std::size_t{20});
+  CHECK_EQ(rowIndexAtOffset(core, 1.0e9), std::size_t{99});
+  Container empty;
+  CHECK_EQ(rowIndexAtOffset(empty, 100.0), UNDEFINED_INDEX);
+}
+
 TEST(a_platform_command_index_converts_to_an_index_and_back) {
   CHECK_EQ(scrollCommandIndexFromDouble(40.0), std::size_t{40});
   CHECK_EQ(scrollCommandIndexFromDouble(40.7), std::size_t{40});

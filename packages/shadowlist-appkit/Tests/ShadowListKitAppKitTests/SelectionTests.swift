@@ -459,6 +459,66 @@ final class SelectionTests: XCTestCase {
     XCTAssertEqual(harness.cell(2)?.isSelected, false)
   }
 
+  /*
+   * Deletes the first item when the third item is selected.
+   */
+  private final class DeletingDelegate: NSObject, ShadowListKitListViewDelegate {
+    let source: StateSource
+    var selected: [Int] = []
+
+    init(source: StateSource) {
+      self.source = source
+    }
+
+    func listView(_ listView: ShadowListKitListView, didSelectItemAt index: Int) {
+      selected.append(index)
+      if selected.count == 3 {
+        source.keys.remove(at: 0)
+        listView.deleteItems(at: IndexSet(integer: 0))
+      }
+    }
+  }
+
+  func testSelectAllAndDeselectAllTellTheDelegateEveryItemInALongList() {
+    let harness = SelectionHarness(count: 3000) { $0.allowsMultipleSelection = true }
+    harness.list.selectAll(nil)
+    XCTAssertTrue(harness.recorder.selected == Array(0 ..< 3000))
+    harness.press(.escape)
+    XCTAssertTrue(harness.recorder.deselected == Array(0 ..< 3000))
+    // A range that shrinks deselects the items that left it.
+    harness.click(5)
+    harness.list.moveToEndOfDocumentAndModifySelection(nil)
+    XCTAssertTrue(harness.selection == Array(5 ..< 3000))
+    harness.recorder.deselected = []
+    harness.list.moveToBeginningOfDocumentAndModifySelection(nil)
+    XCTAssertTrue(harness.selection == Array(0 ... 5))
+    XCTAssertTrue(harness.recorder.deselected.sorted() == Array(6 ..< 3000))
+  }
+
+  func testSelectAllFollowsADataChangeMadeByTheDelegate() {
+    let harness = SelectionHarness(count: 40) { $0.allowsMultipleSelection = true }
+    let delegate = DeletingDelegate(source: harness.source)
+    harness.list.delegate = delegate
+    harness.list.selectAll(nil)
+    // The first item left after the third call, and the items after it moved up one.
+    XCTAssertEqual(delegate.selected, [0, 1, 2] + Array(2 ..< 39))
+    XCTAssertEqual(harness.selection, Array(0 ..< 39))
+  }
+
+  func testAnArrowStopsTheItemClearOfAPinnedFooterView() throws {
+    let footer = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 40))
+    let harness = SelectionHarness {
+      $0.footerView = footer
+      $0.stickyFooter = true
+    }
+    let list = harness.list
+    list.selectItem(at: 9, animated: false)
+    harness.press(.down)
+    XCTAssertEqual(harness.selection, [10])
+    let cell = try XCTUnwrap(list.cellForItem(at: 10))
+    XCTAssertEqual(list.convert(cell.frame, from: cell.superview).maxY, 440, accuracy: 0.5)
+  }
+
   func testProgrammaticSelectionSetsTheKeyboardItem() {
     let harness = SelectionHarness()
     harness.list.selectItem(at: 6, animated: false)

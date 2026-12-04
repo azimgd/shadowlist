@@ -3,7 +3,9 @@ package com.shadowlist;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Outline;
+import android.graphics.Picture;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.View;
@@ -438,8 +440,10 @@ final class ShadowListDragBoard {
     if (!(root instanceof ViewGroup) || width <= 0 || height <= 0) {
       return false;
     }
-    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-    cell.draw(new Canvas(bitmap));
+    Bitmap bitmap = snapshot(cell, width, height);
+    if (bitmap == null) {
+      return false;
+    }
 
     ImageView overlay = new ImageView(cell.getContext());
     overlay.setImageBitmap(bitmap);
@@ -463,6 +467,32 @@ final class ShadowListDragBoard {
     mOverlayHeight = height;
     moveOverlayTo(windowLeft, windowTop);
     return true;
+  }
+
+  /*
+   * The row as it draws. A row that shows a hardware bitmap, like an image some loaders decode,
+   * cannot draw into a bitmap's canvas, which throws. Its drawing is recorded instead and turned
+   * into a hardware bitmap, from Android 9. Null when neither works, and the row stays in its list.
+   */
+  @Nullable
+  private static Bitmap snapshot(ShadowListCellView cell, int width, int height) {
+    try {
+      Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+      cell.draw(new Canvas(bitmap));
+      return bitmap;
+    } catch (IllegalArgumentException | IllegalStateException exception) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        return null;
+      }
+    }
+    try {
+      Picture picture = new Picture();
+      cell.draw(picture.beginRecording(width, height));
+      picture.endRecording();
+      return Bitmap.createBitmap(picture);
+    } catch (IllegalArgumentException | IllegalStateException exception) {
+      return null;
+    }
   }
 
   /*

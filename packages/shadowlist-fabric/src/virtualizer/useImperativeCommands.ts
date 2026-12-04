@@ -26,7 +26,14 @@ export interface CommandSource {
   highestMountedIndex: number;
   contentLength: number;
   onScrollToIndexFailed: ((info: ScrollToIndexFailedInfo) => void) | undefined;
-  seedAroundIndex: (index: number, viewPosition: number) => void;
+  seedAroundIndex: (
+    index: number,
+    viewPosition: number,
+    animated?: boolean,
+    end?: boolean,
+    send?: () => void
+  ) => void;
+  releaseSeed: () => void;
   recordInteraction: () => void;
   selectIndex: (index: number) => void;
   deselectIndex: (index: number) => void;
@@ -61,9 +68,9 @@ export function useImperativeCommands(
 ): void {
   useImperativeHandle(ref, () => {
     /*
-     * Mount the rows around the target first, since the core scrolls in the same commit.
-     * With a viewPosition above 0 the rows before the target fill the screen, and a list
-     * at rest has none of them mounted.
+     * Mount the rows around the target first. The command goes to native from the commit that
+     * mounts them, see seedAroundIndex. With a viewPosition above 0 the rows before the target
+     * fill the screen, and a list at rest has none of them mounted.
      */
     const scrollToRow = (
       index: number,
@@ -73,13 +80,21 @@ export function useImperativeCommands(
     ) => {
       if (!viewRef.current) return;
       const position = clampViewPosition(viewPosition);
-      sourceRef.current.seedAroundIndex(index, position);
-      Commands.scrollToRow(
-        viewRef.current,
+      sourceRef.current.seedAroundIndex(
         index,
         position,
-        Number.isFinite(viewOffset) ? viewOffset : 0,
-        animated
+        animated,
+        false,
+        () => {
+          if (!viewRef.current) return;
+          Commands.scrollToRow(
+            viewRef.current,
+            index,
+            position,
+            Number.isFinite(viewOffset) ? viewOffset : 0,
+            animated
+          );
+        }
       );
     };
 
@@ -146,15 +161,30 @@ export function useImperativeCommands(
         typeof offsetOrParams === 'number'
           ? { offset: offsetOrParams, animated: animated ?? true }
           : offsetOrParams;
-      // The start is the one offset whose rows are known. Mount them before the jump.
+      /*
+       * The start is the one offset whose rows are known. Mount them before the jump. Any
+       * other offset takes the view from a command still on its way.
+       */
+      const send = () => {
+        if (!viewRef.current) return;
+        Commands.scrollToOffset(
+          viewRef.current,
+          params.offset,
+          params.animated ?? true
+        );
+      };
       if (params.offset <= 0 && sourceRef.current.count > 0) {
-        sourceRef.current.seedAroundIndex(0, 0);
+        sourceRef.current.seedAroundIndex(
+          0,
+          0,
+          params.animated ?? true,
+          false,
+          send
+        );
+      } else {
+        sourceRef.current.releaseSeed();
+        send();
       }
-      Commands.scrollToOffset(
-        viewRef.current,
-        params.offset,
-        params.animated ?? true
-      );
     };
 
     const scrollToEnd = (
@@ -167,10 +197,14 @@ export function useImperativeCommands(
           : (animatedOrParams ?? true);
       // Mount the last rows first. A host that lands at once would show them blank.
       const count = sourceRef.current.count;
+      const send = () => {
+        if (viewRef.current) Commands.scrollToEnd(viewRef.current, animated);
+      };
       if (count > 0) {
-        sourceRef.current.seedAroundIndex(count - 1, 1);
+        sourceRef.current.seedAroundIndex(count - 1, 1, animated, true, send);
+      } else {
+        send();
       }
-      Commands.scrollToEnd(viewRef.current, animated);
     };
 
     return {

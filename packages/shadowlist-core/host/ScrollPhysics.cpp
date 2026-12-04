@@ -230,6 +230,17 @@ ScrollStep ScrollPhysics::wheel(const WheelEvent& event, double now) {
   double x = x_;
   double y = y_;
   if (!gesture) {
+    x = std::clamp(x + deltaX, 0.0, maxX_);
+    y = std::clamp(y + deltaY, 0.0, maxY_);
+    /*
+     * A wheel that moves nothing is not ours, and it leaves an animation, a snap, a spring and
+     * momentum running as they are.
+     */
+    bool moves = (axisX_ && x != x_) || (axisY_ && y != y_);
+    if (!moves && phase_ != ScrollPhase::Dragging) {
+      result.handled = false;
+      return result;
+    }
     // A mouse wheel takes over from trackpad momentum, which is dropped.
     if (inMomentum_ || momentumDeadline_ >= 0.0) {
       dropsMomentum_ = true;
@@ -238,13 +249,7 @@ ScrollStep ScrollPhysics::wheel(const WheelEvent& event, double now) {
     animating_ = false;
     snapping_ = false;
     springing_ = false;
-    x = std::clamp(x + deltaX, 0.0, maxX_);
-    y = std::clamp(y + deltaY, 0.0, maxY_);
     moveTo(x, y, result);
-    if (!result.moved && phase_ != ScrollPhase::Dragging) {
-      result.handled = false;
-      return result;
-    }
     setPhase(ScrollPhase::Dragging, result);
     wheelDeadline_ = now + SCROLL_WHEEL_IDLE_MS;
     return result;

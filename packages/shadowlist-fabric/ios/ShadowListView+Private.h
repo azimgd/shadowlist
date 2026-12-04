@@ -26,6 +26,7 @@ enum class SLRefreshEvent { Begin, End, Await, Retracted, Check, Reset };
 enum class SLAnchorRequest { Idle, Parked };
 enum class SLAnchorEvent { Request, Ready, Reset };
 
+@class ShadowListCellView;
 @class ShadowListDragBoard;
 
 /*
@@ -120,7 +121,7 @@ static inline NSString *SLDragKey(const std::string& key)
  * press holds, SLDragLiftFeedback thumps as a row lifts, and SLDragSelectionFeedback ticks
  * when the drop spot or the hovered list changes. Each list's core DragFeedback decides when
  * to tick. On macOS the trackpad ticks under a force touch drag, and prepare does nothing.
- * See ShadowListView+DragReorder.mm.
+ * See ShadowListView+Drag.mm.
  */
 void SLPrepareDragFeedback(void);
 void SLDragLiftFeedback(void);
@@ -230,6 +231,9 @@ static inline BOOL SLFrameTraceEnabled(void)
  * slide, when the row came home or left this list as a target. _dragListLabel names this list
  * in the Move to actions of the board's other lists. _dragBoardMovedKey is the key of a row
  * VoiceOver moved into this list, until its data holds it or _dragBoardMovedDeadline passes.
+ *
+ * _unmountedDragRowKey is the key of the dragged or dropping row a mount transaction
+ * unmounted, until the transaction ends and shows whether the row moved or went away.
  */
 @interface ShadowListView () <RCTUIScrollViewDelegate> {
 @package
@@ -266,6 +270,11 @@ static inline BOOL SLFrameTraceEnabled(void)
   std::vector<double> _stickyOffsets;
   std::vector<double> _stickySizes;
   __weak RCTUIView *_sectionHeaderOverlay;
+  /*
+   * The row the overlay is pinned over. The overlay shows a copy of it, so the row itself is
+   * hidden until the overlay moves on. Nil when no mounted row is under the overlay.
+   */
+  __weak ShadowListCellView *_pinnedRow;
   std::shared_ptr<const std::vector<int>> _copiedStickyIndices;
   std::shared_ptr<const std::vector<facebook::react::Float>> _copiedStickyOffsets;
   std::shared_ptr<const std::vector<facebook::react::Float>> _copiedStickySizes;
@@ -279,6 +288,7 @@ static inline BOOL SLFrameTraceEnabled(void)
   BOOL _overlayOrderDirty;
   BOOL _mountNeedsSticky;
   BOOL _mountNeedsDragShuffle;
+  NSString *_unmountedDragRowKey;
 
 #if !TARGET_OS_OSX
   CADisplayLink *_scrollToTopLink;
@@ -388,10 +398,12 @@ static inline BOOL SLFrameTraceEnabled(void)
 @interface ShadowListView (Sticky)
 
 - (void)applyStickyTransforms:(BOOL)accumulate;
+- (void)setPinnedRow:(nullable ShadowListCellView *)row;
+- (void)stickyViewWillUnmount:(RCTUIView *)view;
 
 @end
 
-@interface ShadowListView (DragReorder)
+@interface ShadowListView (Drag)
 
 - (void)handleDragGesture:(SLDragGestureRecognizer *)gesture;
 - (void)updateDrag;
@@ -445,6 +457,7 @@ static inline BOOL SLFrameTraceEnabled(void)
 
 - (void)animateCommandTo:(CGPoint)target;
 - (void)landAnimatedCommand;
+- (void)giveUpAnimatedCommand;
 - (void)reportConcealedRowsMounted;
 #if !TARGET_OS_OSX
 - (BOOL)stopMomentum;
@@ -461,6 +474,7 @@ static inline BOOL SLFrameTraceEnabled(void)
 @interface ShadowListView (Refresh)
 
 - (void)checkRefreshSettle;
+- (void)endPulledRefresh;
 - (void)transitionRefresh:(SLRefreshEvent)event;
 - (BOOL)refreshInProgress;
 - (BOOL)refreshSettleRequested;

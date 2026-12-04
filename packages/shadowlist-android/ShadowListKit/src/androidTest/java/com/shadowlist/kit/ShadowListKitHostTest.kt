@@ -896,8 +896,165 @@ class ShadowListKitHostTest {
     throws = false
     layOut(list)
     assertEquals(1, ends)
+    // The rows the failed pass asked for were measured by this one.
+    assertEquals(55f, list.rectForItem(0)!!.height(), 0f)
+    assertEquals(165, list.contentSize)
     layOut(list)
     assertEquals(1, ends)
+  }
+
+  @Test
+  fun a_frame_asked_for_while_the_cells_mount_gets_its_pass() = onMain {
+    val list = makeList(Rows(500, ROW_SIZE))
+    var asked = false
+    list.delegate = object : ShadowListKitListView.Delegate {
+      override fun willDisplayCell(listView: ShadowListKitListView, cell: ShadowListKitListCell, index: Int) {
+        if (asked) return
+        asked = true
+        listView.mountOverscan = 1.0
+      }
+    }
+    list.scrollTo(0, 3000)
+    assertTrue(asked)
+    assertTrue(list.isLayoutRequested)
+  }
+
+  @Test
+  fun a_delete_made_while_the_core_measures_waits_for_the_end_of_the_pass() = onMain {
+    var count = 100
+    lateinit var list: ShadowListKitListView
+    val rows = object : ShadowListKitListView.DataSource, ShadowListKitListView.Sizing {
+      override fun numberOfItems(listView: ShadowListKitListView): Int = count
+      override fun keyForItem(listView: ShadowListKitListView, index: Int): String = "row$index"
+      override fun cellForItem(listView: ShadowListKitListView, index: Int): ShadowListKitListCell =
+        listView.dequeueReusableCell("row")
+      override fun sizeForItem(listView: ShadowListKitListView, index: Int, crossSize: Int): Int {
+        if (count == 100) {
+          count = 5
+          listView.deleteItems(IntArray(95) { 5 + it })
+        }
+        return 55
+      }
+    }
+    list = ShadowListKitListView(context)
+    list.registerCell("row") { ShadowListKitListCell(it, "row") }
+    list.dataSource = rows
+    list.reloadData()
+    layOut(list)
+    assertEquals(5, list.itemCount)
+    list.layoutPass()
+    assertEquals(5 * 55, list.contentSize)
+    assertEquals(5, list.visibleCells.size)
+    assertThrows(IllegalStateException::class.java) {
+      list.delegate = object : ShadowListKitListView.Delegate {
+        override fun didEndDisplayingCell(listView: ShadowListKitListView, cell: ShadowListKitListCell, index: Int) {
+          listView.applyChanges()
+        }
+      }
+      count = 0
+      list.reloadData()
+      layOut(list)
+    }
+  }
+
+  @Test
+  fun a_list_without_its_data_source_mounts_blank_rows_and_a_reload_empties_it() = onMain {
+    val list = makeList(Rows(500, ROW_SIZE))
+    list.dataSource = null
+    list.scrollTo(0, 3000)
+    assertTrue(list.contentSize > 0)
+    list.reloadData()
+    layOut(list)
+    assertEquals(0, list.itemCount)
+    assertEquals(0, list.contentSize)
+    assertTrue(list.visibleCells.isEmpty())
+    assertTrue(list.applyChanges().isEmpty)
+  }
+
+  @Test
+  fun a_tap_on_a_view_that_takes_clicks_leaves_its_row_unselected() = onMain {
+    val controls = ArrayList<View>()
+    val list = ShadowListKitListView(context)
+    list.registerCell("row") { cellContext ->
+      ShadowListKitListCell(cellContext, "row").also { cell ->
+        val control = View(cellContext)
+        control.isClickable = true
+        controls.add(control)
+        cell.addView(control, FrameLayout.LayoutParams(WIDTH / 2, FrameLayout.LayoutParams.MATCH_PARENT))
+      }
+    }
+    list.dataSource = Rows(100, 100.0)
+    list.reloadData()
+    layOut(list)
+    fun tap(x: Float) {
+      val downTime = SystemClock.uptimeMillis()
+      for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        val event = MotionEvent.obtain(downTime, downTime, action, x, 250f, 0)
+        list.dispatchTouchEvent(event)
+        event.recycle()
+      }
+    }
+    tap(WIDTH / 4f)
+    assertTrue(list.selectedIndices.isEmpty())
+    tap(WIDTH * 3 / 4f)
+    assertEquals(listOf(2), list.selectedIndices.toList())
+    list.deselectItem(2)
+    for (control in controls) control.isEnabled = false
+    tap(WIDTH / 4f)
+    assertEquals(listOf(2), list.selectedIndices.toList())
+  }
+
+  private fun fingers(action: Int, downTime: Long, vararg ys: Pair<Int, Float>): MotionEvent {
+    val properties = Array(ys.size) { MotionEvent.PointerProperties().apply { id = ys[it].first } }
+    val coords = Array(ys.size) {
+      MotionEvent.PointerCoords().apply {
+        x = WIDTH / 2f
+        y = ys[it].second
+        pressure = 1f
+        size = 1f
+      }
+    }
+    return MotionEvent.obtain(
+      downTime, SystemClock.uptimeMillis(), action, ys.size, properties, coords, 0, 0, 1f, 1f, 0, 0, 0, 0
+    )
+  }
+
+  @Test
+  fun a_list_follows_the_finger_left_down_when_the_one_it_followed_lifts() = onMain {
+    val list = makeList(Rows(500, ROW_SIZE))
+    val downTime = SystemClock.uptimeMillis()
+    val secondDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    list.dispatchTouchEvent(fingers(MotionEvent.ACTION_DOWN, downTime, 0 to 1500f))
+    list.dispatchTouchEvent(fingers(MotionEvent.ACTION_MOVE, downTime, 0 to 1400f))
+    list.dispatchTouchEvent(fingers(MotionEvent.ACTION_MOVE, downTime, 0 to 1300f))
+    list.dispatchTouchEvent(fingers(secondDown, downTime, 0 to 1300f, 1 to 1000f))
+    list.dispatchTouchEvent(fingers(MotionEvent.ACTION_POINTER_UP, downTime, 0 to 1300f, 1 to 1000f))
+    val before = list.scrollY
+    assertTrue(before > 0)
+    list.dispatchTouchEvent(fingers(MotionEvent.ACTION_MOVE, downTime, 1 to 700f))
+    assertEquals(before + 300, list.scrollY)
+    list.dispatchTouchEvent(fingers(MotionEvent.ACTION_UP, downTime, 1 to 700f))
+    assertTrue(list.selectedIndices.isEmpty())
+  }
+
+  @Test
+  fun a_pull_to_refresh_counts_up_to_where_the_finger_lifts() = onMain {
+    val list = makeList(Rows(500, ROW_SIZE))
+    var refreshes = 0
+    list.refreshEnabled = true
+    list.delegate = object : ShadowListKitListView.Delegate {
+      override fun didBeginRefreshing(listView: ShadowListKitListView) {
+        refreshes += 1
+      }
+    }
+    val downTime = SystemClock.uptimeMillis()
+    // Two moves reach the list, short of the trigger distance. The lift comes far past it.
+    list.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN, 500f, downTime))
+    list.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, 600f, downTime))
+    list.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, 700f, downTime))
+    list.dispatchTouchEvent(touch(MotionEvent.ACTION_UP, 1500f, downTime))
+    assertEquals(1, refreshes)
+    assertTrue(list.refreshing)
   }
 
   @Test

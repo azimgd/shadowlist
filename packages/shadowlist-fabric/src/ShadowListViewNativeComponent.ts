@@ -10,8 +10,11 @@ import {
  * The next rows to mount, by the keys at both ends. lowIndex and highIndex are where those rows
  * were in the keys native had, a hint that saves JS a lookup while the data is unchanged.
  * Sequence and generation go back to native in the mountedSequence and mountedGeneration props
- * once applied. Every scroll command's seed advances the generation before its render commits.
- * A landed event only says that generation's scroll command rows can unmount.
+ * once applied. Every scroll command's seed advances the generation.
+ * A landed event only says that generation's scroll command rows can unmount. released says the
+ * host gave an animated command up on its way, and its rows unmount wherever the view is.
+ * seedIndex, when not negative, asks for the rows around that row to mount under a new
+ * generation: an animated scroll to an offset lands there, and JS cannot know its rows.
  */
 export type MountedRangeChangeEvent = {
   lowKey: string;
@@ -23,6 +26,8 @@ export type MountedRangeChangeEvent = {
   sequence: CodegenTypes.Double;
   generation: CodegenTypes.Double;
   landed: boolean;
+  released?: boolean;
+  seedIndex?: CodegenTypes.Int32;
 };
 
 /*

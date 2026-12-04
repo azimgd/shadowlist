@@ -3,6 +3,7 @@ import {
   ShadowListKitListState,
   isShadowListKitLoaded,
   keySplice,
+  requireKey,
 } from './ShadowListKitCore.js';
 import { ShadowListKitListChanges } from './ShadowListKitListChanges.js';
 import type { ShadowListKitListView } from './ShadowListKitListView.js';
@@ -55,7 +56,7 @@ export class ShadowListKitListData {
     const count = Math.max(0, source.numberOfItems(this.list));
     const next = new Array<string>(count);
     for (let index = 0; index < count; ++index) {
-      next[index] = source.keyForItem(this.list, index);
+      next[index] = requireKey(source.keyForItem(this.list, index));
     }
     return next;
   }
@@ -122,11 +123,18 @@ export class ShadowListKitListData {
       ShadowListKitCore.insertionIndices(indices, this.keys.length)
     );
     if (sorted.length === 0) return;
-    const inserted = sorted.map((index) => source.keyForItem(this.list, index));
-    this.state.insertRows(this.list.liveCore, this.keys, sorted, inserted);
-    forEachRun(sorted, (first, last) =>
-      this.keys.splice(sorted[first]!, 0, ...inserted.slice(first, last + 1))
+    const inserted = sorted.map((index) =>
+      requireKey(source.keyForItem(this.list, index))
     );
+    // The next keys are built first. The state then changes only when they are ready to follow.
+    const next = new Array<string>(this.keys.length + sorted.length);
+    let taken = 0;
+    for (let index = 0, kept = 0; index < next.length; ++index) {
+      next[index] =
+        sorted[taken] === index ? inserted[taken++]! : this.keys[kept++]!;
+    }
+    this.state.insertRows(this.list.liveCore, this.keys, sorted, inserted);
+    this.keys = next;
     this.insertContentVersions(sorted);
     this.list.structureChanged();
   }
@@ -265,7 +273,9 @@ export class ShadowListKitListData {
       if (plan) {
         // The core's keysFromPlan: a kept row takes its key, an inserted one reads its own.
         next = Array.from(plan, (from, index) =>
-          from < 0 ? source.keyForItem(this.list, index) : this.keys[from]!
+          from < 0
+            ? requireKey(source.keyForItem(this.list, index))
+            : this.keys[from]!
         );
         plan.forEach((from, index) => {
           if (from < 0) inserted.push(index);

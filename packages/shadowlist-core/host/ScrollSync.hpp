@@ -7,13 +7,16 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace azimgd::shadowlist {
 
 /*
  * A state update a host sends. It patches the newest committed state instead of copying the
  * mounted one. A committed core change is never undone. The report and offsetEnabled are
- * always set, the rest only by the update that owns it.
+ * always set. The command, the anchor request, the reached flags and a drag event the host has
+ * not seen mounted ride along on every update, since updates merge and only the newest one of
+ * a batch is applied.
  */
 struct ScrollPatch {
   LiveScroll::Report report;
@@ -30,6 +33,30 @@ struct ScrollPatch {
   bool startReachedEnabled = true;
   bool hasEndReachedEnabled = false;
   bool endReachedEnabled = true;
+
+  /*
+   * A drag event for JS, see DragEvent. The sequence is the host's own. A state takes the
+   * event only when the sequence goes past the one it holds.
+   */
+  bool hasDragEvent = false;
+  double dragEventSequence = 0.0;
+  double dragEventType = 0.0;
+  std::string dragSourceKey;
+  std::string dragDestinationKey;
+  std::string dragDestinationListId;
+  double dragDestinationIndex = -1.0;
+};
+
+/*
+ * A drag event from the host: its DRAG_EVENT type, the moved row's key and its drop neighbor's,
+ * and for a drop in another list of a drag board that list's id and the index the row takes.
+ */
+struct DragEvent {
+  double type = 0.0;
+  std::string sourceKey;
+  std::string destinationKey;
+  std::string destinationListId;
+  double destinationIndex = -1.0;
 };
 
 /*
@@ -65,11 +92,23 @@ struct MountedScroll {
   double commandSequence = 0.0;
 
   /*
+   * The sequence of the newest drag event the state holds.
+   */
+  double dragEventSequence = 0.0;
+
+  /*
    * Where the core estimates the newest animated command lands, along the scroll axis, and
    * that command's sequence. 0 before the first one.
    */
   double animationSequence = 0.0;
   double animationOffset = 0.0;
+
+  /*
+   * Whether that command is far and its animation starts at animationFrom, along the scroll
+   * axis, instead of where the view is.
+   */
+  bool animationJumps = false;
+  double animationFrom = 0.0;
   OffsetBand band;
 };
 
@@ -126,7 +165,8 @@ struct MountAction {
     RetargetJump,
     /*
      * Animate the view to offsetX and offsetY for an animated scroll command. Arm the move as
-     * animated first. Call ScrollSync::land when it ends.
+     * animated first. Call ScrollSync::land when it ends. With jumps set, first write fromX and
+     * fromY into the view, armed as a move of ours, and animate from there.
      */
     Animate,
   };
@@ -148,6 +188,14 @@ struct MountAction {
    * A host that can keep a fling going across the write should, like Android's scrollToPreservingMomentum.
    */
   bool preserveMomentum = false;
+
+  /*
+   * An Animate that starts at fromX and fromY, close to its target. A host that leaves the jump
+   * out animates the whole way.
+   */
+  bool jumps = false;
+  double fromX = 0.0;
+  double fromY = 0.0;
 };
 
 /*
@@ -314,9 +362,28 @@ public:
   bool isLanding() const { return landing_; }
 
   /*
+   * Whether an animated command is on its way or still waits for its estimate. Stopping the
+   * view now gives it up.
+   */
+  bool isCommandAnimating() const { return landing_ || (commandAnimated_ && commandSequence_ > animatedSequence_); }
+
+  /*
    * Ask the core for the anchor at the live offset. The sequence goes past the previous one.
    */
   ScrollPatch requestAnchor(double offsetX, double offsetY);
+
+  /*
+   * The reached flags JS set. Every later update carries them, so one merged into a newer
+   * update or built on an older state is not lost.
+   */
+  void setStartReachedEnabled(bool enabled);
+  void setEndReachedEnabled(bool enabled);
+
+  /*
+   * A drag event to send. The sequence always goes past the previous one, and every later
+   * update carries the event until a mounted state holds it.
+   */
+  void issueDragEvent(DragEvent event);
 
   /*
    * The user scroll flag and phase that later updates carry, the newest report's. Before the
@@ -421,6 +488,22 @@ private:
   bool landing_ = false;
 
   double anchorRequestSequence_ = 0.0;
+
+  /*
+   * The reached flags, once JS set them.
+   */
+  bool hasStartReachedEnabled_ = false;
+  bool startReachedEnabled_ = true;
+  bool hasEndReachedEnabled_ = false;
+  bool endReachedEnabled_ = true;
+
+  /*
+   * The newest drag event and its sequence, which never goes back even when a mounted state
+   * holds an older one. dragEventPending_ is set until a mounted state holds the event.
+   */
+  DragEvent dragEvent_;
+  double dragEventSequence_ = 0.0;
+  bool dragEventPending_ = false;
 };
 
 }

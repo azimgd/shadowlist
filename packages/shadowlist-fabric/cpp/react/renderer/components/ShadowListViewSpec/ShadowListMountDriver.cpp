@@ -264,6 +264,26 @@ bool ShadowListMountDriver::tick() {
   return keepTicking;
 }
 
+void ShadowListMountDriver::requestSeed(std::size_t index) {
+  Outgoing outgoing;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    outgoing.emitter = emitter_;
+    outgoing.mount = mount_.requestSeed(index);
+  }
+  dispatch(outgoing);
+}
+
+void ShadowListMountDriver::releaseSeed() {
+  Outgoing outgoing;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    outgoing.emitter = emitter_;
+    outgoing.mount = mount_.releaseSeed();
+  }
+  dispatch(outgoing);
+}
+
 void ShadowListMountDriver::reportRowColumns(
   const sl::Container& core,
   const std::vector<std::string>& mountedKeys,
@@ -346,6 +366,8 @@ void ShadowListMountDriver::dispatch(Outgoing& outgoing) {
       payload.setProperty(runtime, "sequence", static_cast<double>(message.sequence));
       payload.setProperty(runtime, "generation", static_cast<double>(message.generation));
       payload.setProperty(runtime, "landed", message.landed);
+      payload.setProperty(runtime, "released", message.released);
+      payload.setProperty(runtime, "seedIndex", indexToInt(message.seedIndex));
       return payload;
     });
   }

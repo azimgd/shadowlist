@@ -360,7 +360,9 @@ TEST(fuzz_mount_driver_paces_one_range_at_a_time_and_ends_on_the_measured_rows) 
         renderer.measuredKey = renderer.keys[at];
         renderer.note("reseed at " + std::to_string(at));
       } else if (roll < 95) {
+        // A scroll command: its rows mount next to the range, which is kept, under a new generation.
         episode.reach("command");
+        ++renderer.generation;
         renderer.seedPending = true;
         renderer.note("command");
       } else {

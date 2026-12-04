@@ -73,6 +73,21 @@ jobs:
           cmake --build build-tsan
           SLT_SKIP=fuzz_ ./build-tsan/shadowlist_core_tests
 
+  lint-native:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install native format and lint tools
+        run: brew install llvm swiftformat swiftlint ktlint
+
+      - name: Check native formatting
+        run: make format-native-check
+
+      - name: Lint core
+        run: make lint-core
+
   test-wasm:
     runs-on: ubuntu-latest
     steps:
@@ -153,6 +168,10 @@ jobs:
       - name: Build ShadowListKit
         run: ./gradlew --no-daemon --console=plain :ShadowListKit:assembleRelease
 
+      # The instrumented tests need a device, which this job has none of. They are compiled only.
+      - name: Build ShadowListKit instrumented tests
+        run: ./gradlew --no-daemon --console=plain :ShadowListKit:assembleDebugAndroidTest
+
   build-ios-kit:
     runs-on: macos-15
     steps:
@@ -169,6 +188,37 @@ jobs:
           xcodebuild -scheme ShadowListKit
           -destination 'generic/platform=iOS'
           CODE_SIGNING_ALLOWED=NO build
+
+      - name: Lint the podspec
+        run: pod lib lint ShadowListKit.podspec --allow-warnings
+
+  test-ios-kit:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Run UIKit kit tests
+        run: make test-uikit
+
+  test-macos-kit:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Run AppKit kit tests
+        run: make test-appkit
 
   # The example apps live in the templates repository. The app jobs check out the engine and
   # the templates side by side, the layout both repositories default to. SHADOWLIST_ROOT tells

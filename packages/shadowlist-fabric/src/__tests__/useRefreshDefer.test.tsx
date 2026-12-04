@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Commands } from '../ShadowListViewNativeComponent';
@@ -28,6 +29,7 @@ function renderDefer(nativeView = false) {
       : null,
   };
   let settle = () => {};
+  let pulled = () => {};
   const shown: Rows[] = [];
   function Probe({
     data,
@@ -46,14 +48,18 @@ function renderDefer(nativeView = false) {
     });
     shown.push(result.data);
     settle = result.handleRefreshSettle;
+    pulled = result.handleRefreshPulled;
     return null;
   }
-  return { Probe, shown, settle: () => settle() };
+  return { Probe, shown, settle: () => settle(), pulled: () => pulled() };
 }
+
+const originalOS = Platform.OS;
 
 describe('useRefreshDefer', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+    Platform.OS = originalOS;
   });
   it('holds data during a refresh and lets it go once onRefresh is removed', () => {
     const { Probe, shown } = renderDefer();
@@ -310,6 +316,101 @@ describe('useRefreshDefer', () => {
       ['refresh settle held=1'],
     ]);
     expect(shown[shown.length - 1]).toBe(first);
+    act(() => renderer.unmount());
+  });
+
+  it('ends an Android pull the refreshing prop never took up, without a second release', () => {
+    Platform.OS = 'android';
+    const request = jest
+      .spyOn(Commands, 'awaitRefreshSettle')
+      .mockImplementation(() => {});
+    const { Probe, shown, settle, pulled } = renderDefer(true);
+    const onRefresh = () => {};
+    const data = { count: 1 };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <Probe data={data} refreshing={false} onRefresh={onRefresh} />
+      );
+    });
+    expect(request).not.toHaveBeenCalled();
+    act(pulled);
+    expect(request).toHaveBeenCalledTimes(1);
+    // Native answers the request. Nothing was held, so nothing renders or is asked again.
+    const renders = shown.length;
+    act(settle);
+    expect(shown).toHaveLength(renders);
+    act(() => {
+      renderer.update(
+        <Probe data={data} refreshing={false} onRefresh={onRefresh} />
+      );
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(shown[shown.length - 1]).toBe(data);
+    act(() => renderer.unmount());
+  });
+
+  it('leaves an Android pull alone when onRefresh turns refreshing on', () => {
+    Platform.OS = 'android';
+    const request = jest
+      .spyOn(Commands, 'awaitRefreshSettle')
+      .mockImplementation(() => {});
+    const { Probe, shown, settle, pulled } = renderDefer(true);
+    const onRefresh = () => {};
+    const first = { count: 1 };
+    const second = { count: 2 };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <Probe data={first} refreshing={false} onRefresh={onRefresh} />
+      );
+    });
+    // The handler's own update commits with the pull.
+    act(() => {
+      pulled();
+      renderer.update(
+        <Probe data={first} refreshing={true} onRefresh={onRefresh} />
+      );
+    });
+    expect(request).not.toHaveBeenCalled();
+    act(() => {
+      renderer.update(
+        <Probe data={second} refreshing={true} onRefresh={onRefresh} />
+      );
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(shown[shown.length - 1]).toBe(first);
+    // The refresh ends the usual way: one request, one release.
+    act(() => {
+      renderer.update(
+        <Probe data={second} refreshing={false} onRefresh={onRefresh} />
+      );
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    const renders = shown.length;
+    act(settle);
+    expect(shown).toHaveLength(renders + 1);
+    expect(shown[shown.length - 1]).toBe(second);
+    act(() => renderer.unmount());
+  });
+
+  it('ends an iOS pull the refreshing prop never took up', () => {
+    Platform.OS = 'ios';
+    const request = jest
+      .spyOn(Commands, 'awaitRefreshSettle')
+      .mockImplementation(() => {});
+    const { Probe, pulled } = renderDefer(true);
+    const onRefresh = () => {};
+    const data = { count: 1 };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <Probe data={data} refreshing={false} onRefresh={onRefresh} />
+      );
+    });
+    expect(request).not.toHaveBeenCalled();
+    act(pulled);
+    expect(request).toHaveBeenCalledTimes(1);
     act(() => renderer.unmount());
   });
 });

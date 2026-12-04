@@ -258,6 +258,7 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
 
 - (void)unmountChildComponentView:(RCTUIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
+  [self stickyViewWillUnmount:childComponentView];
   if (childComponentView == _stickyHeaderView) {
     _stickyHeaderView = nil;
   }
@@ -270,13 +271,42 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
   // A row the drag board hid is shown again before it is reused.
   [self dragBoardViewWillUnmount:childComponentView];
   /*
-   * The dragged or dropping row can be deleted mid drag and unmount here. Stop the drag
-   * so nothing is left running. A live drag still sends its end event, with no reorder.
+   * The dragged or dropping row unmounts when it is deleted, and also when a reorder moves
+   * it, which removes the view and inserts it again in the same transaction. Only the end of
+   * the transaction tells the two apart, see resolveUnmountedDragRow.
    */
   if ((RCTUIView *)childComponentView == _draggedView || (RCTUIView *)childComponentView == _droppedView) {
-    [self cancelDrag];
+    _unmountedDragRowKey = [self keyOfCellView:childComponentView] ?: @"";
   }
   [childComponentView removeFromSuperview];
+}
+
+/*
+ * The dragged or dropping row unmounted in the transaction that just finished. A row a reorder
+ * moved is back in the content with its key, and the drag or the drop's settle goes on. A row
+ * that was deleted, or whose view now shows another row, stops the drag so nothing is left
+ * running. A live drag still sends its end event, with no reorder.
+ */
+- (void)resolveUnmountedDragRow
+{
+  NSString *key = _unmountedDragRowKey;
+  if (!key) {
+    return;
+  }
+  _unmountedDragRowKey = nil;
+  if (!_dragging && !_dragDropPending) {
+    return;
+  }
+  RCTUIView *view = _dragging ? _draggedView : _droppedView;
+  if (!view || view.superview != _contentView || ![[self keyOfCellView:view] isEqualToString:key]) {
+    [self cancelDrag];
+    return;
+  }
+  // The unmount showed a row the drag board had hidden. It still floats above the window.
+  if (_dragging && _drag.isHeldAway() && !_dragBoardHiddenView) {
+    view.hidden = YES;
+    _dragBoardHiddenView = view;
+  }
 }
 
 - (void)prepareForRecycle
@@ -302,11 +332,13 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
     _refreshControl = nil;
   }
 #endif
+  [self setPinnedRow:nil];
   _sectionHeaderOverlay = nil;
   _stickyOrderDirty = YES;
   _overlayOrderDirty = YES;
   _mountNeedsSticky = NO;
   _mountNeedsDragShuffle = NO;
+  _unmountedDragRowKey = nil;
   _stickyIndices.clear();
   _stickyOffsets.clear();
   _stickySizes.clear();
@@ -576,6 +608,13 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
   auto action = _scrollSync.correction(motion);
   BOOL retargetsScrollToTopJump = action.kind == azimgd::shadowlist::MountAction::Kind::RetargetJump;
   if (action.kind == azimgd::shadowlist::MountAction::Kind::Animate) {
+    if (action.jumps) {
+      // A far command starts close to its target. The jump is ours, like a correction's write.
+      _scrollSync.arm(action.fromX, action.fromY, false);
+      _scrollView.contentOffset = CGPointMake(action.fromX, action.fromY);
+      CGPoint jumped = _scrollView.contentOffset;
+      _scrollSync.didWrite(fabs(jumped.x - before.x) >= 0.01 || fabs(jumped.y - before.y) >= 0.01);
+    }
     [self animateCommandTo:CGPointMake(action.offsetX, action.offsetY)];
   } else if (retargetsScrollToTopJump) {
     // The view follows when the jump lands.
@@ -772,6 +811,7 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
 - (void)mountingTransactionDidMount:(const MountingTransaction&)transaction
                withSurfaceTelemetry:(const SurfaceTelemetry&)surfaceTelemetry
 {
+  [self resolveUnmountedDragRow];
   if (_mountNeedsDragShuffle) {
     _mountNeedsDragShuffle = NO;
     if (_dragging && _draggedView) {
@@ -953,26 +993,25 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
   if (!_state) {
     return;
   }
+  /*
+   * The event rides along on every later update until a state holding it mounts. State updates
+   * merge, and a scroll frame sent before this one is applied would otherwise replace it.
+   */
+  azimgd::shadowlist::DragEvent event;
+  event.type = (double)type;
+  event.sourceKey = sourceKey ? std::string(sourceKey.UTF8String) : std::string();
+  event.destinationKey = destinationKey ? std::string(destinationKey.UTF8String) : std::string();
+  event.destinationListId = destinationListId ? std::string(destinationListId.UTF8String) : std::string();
+  event.destinationIndex = (double)destinationIndex;
+  _scrollSync.issueDragEvent(std::move(event));
   // A drag counts as a user scroll, which keeps core corrections off until the drop.
   BOOL userScrolled = type != azimgd::shadowlist::DRAG_EVENT_END;
   auto patch = _scrollSync.livePatch(
     _scrollView.contentOffset.x, _scrollView.contentOffset.y, userScrolled, _scrollSync.getCurrentScrollPhase());
-  std::string dragSourceKey = sourceKey ? std::string(sourceKey.UTF8String) : std::string();
-  std::string dragDestinationKey = destinationKey ? std::string(destinationKey.UTF8String) : std::string();
-  std::string dragDestinationListId = destinationListId ? std::string(destinationListId.UTF8String) : std::string();
-  double dragDestinationIndex = (double)destinationIndex;
-  // The sequence goes past the newest state's. Each event fires once.
   _state->updateState(
-    [patch, type, dragSourceKey, dragDestinationKey, dragDestinationListId,
-     dragDestinationIndex](const ShadowListStateData& oldData) -> StateData::Shared {
+    [patch](const ShadowListStateData& oldData) -> StateData::Shared {
       auto nextData = std::make_shared<ShadowListStateData>(oldData);
       nextData->applyPatch(patch);
-      nextData->dragEventSequence_ = oldData.dragEventSequence_ + 1;
-      nextData->dragEventType_ = (double)type;
-      nextData->dragSourceKey_ = dragSourceKey;
-      nextData->dragDestinationKey_ = dragDestinationKey;
-      nextData->dragDestinationListId_ = dragDestinationListId;
-      nextData->dragDestinationIndex_ = dragDestinationIndex;
       return nextData;
     },
     async ? EventQueue::UpdateMode::Asynchronous : [self stateUpdateMode]);
@@ -1192,6 +1231,8 @@ using ShadowListStateData = ShadowListViewShadowNode::ConcreteState::Data;
 - (void)mountingTransactionDidMount:(const MountingTransaction&)transaction
                withSurfaceTelemetry:(const SurfaceTelemetry&)surfaceTelemetry
 {
+  // A dragged row this transaction unmounted was either moved or deleted.
+  [self resolveUnmountedDragRow];
   // Rows mounted in this transaction. Pin and shuffle once for all of them.
   if (_mountNeedsSticky) {
     _mountNeedsSticky = NO;

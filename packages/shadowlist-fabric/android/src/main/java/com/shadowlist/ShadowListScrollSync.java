@@ -72,7 +72,11 @@ final class ShadowListScrollSync {
   private static final int OUT_ANCHOR_REQUEST_SEQUENCE = 22;
   private static final int OUT_FRAME_LANDED = 23;
   private static final int OUT_COMMIT_REVISION = 24;
-  private static final int OUT_SLOTS = 25;
+  private static final int OUT_HAS_START_REACHED_ENABLED = 25;
+  private static final int OUT_START_REACHED_ENABLED = 26;
+  private static final int OUT_HAS_END_REACHED_ENABLED = 27;
+  private static final int OUT_END_REACHED_ENABLED = 28;
+  private static final int OUT_SLOTS = 29;
 
   /*
    * The mOut slot of each slot of the "patch" array, in the order of ShadowListPatchSlot in
@@ -95,6 +99,10 @@ final class ShadowListScrollSync {
     OUT_HAS_ANCHOR_REQUEST,
     OUT_ANCHOR_REQUEST_SEQUENCE,
     OUT_COMMIT_REVISION,
+    OUT_HAS_START_REACHED_ENABLED,
+    OUT_START_REACHED_ENABLED,
+    OUT_HAS_END_REACHED_ENABLED,
+    OUT_END_REACHED_ENABLED,
   };
 
   /*
@@ -171,11 +179,14 @@ final class ShadowListScrollSync {
     double commandSequence,
     double animationSequence,
     double animationOffset,
+    boolean animationJumps,
+    double animationFrom,
     double bandLow,
     double bandHigh) {
     nativeBeginMount(
       handle(), liveHandle, offsetEnabled, offsetX, offsetY, baseX, baseY, commitToken, commitRevision, userScrolled,
-      scrollPhase, concealGeneration, commandSequence, animationSequence, animationOffset, bandLow, bandHigh);
+      scrollPhase, concealGeneration, commandSequence, animationSequence, animationOffset, animationJumps,
+      animationFrom, bandLow, bandHigh);
   }
 
   void setApplyingContentSize(boolean applying) { nativeSetApplyingContentSize(handle(), applying); }
@@ -200,6 +211,16 @@ final class ShadowListScrollSync {
   double getActionY() { return mOut[OUT_ACTION_Y]; }
 
   boolean actionPreservesMomentum() { return mOut[OUT_ACTION_PRESERVE_MOMENTUM] != 0.0; }
+
+  /*
+   * Whether an ACTION_ANIMATE starts at getActionFromX() and getActionFromY(), close to its
+   * target, instead of where the view is. A far scroll command jumps there first.
+   */
+  boolean actionJumps() { return mHandle != 0 && nativeActionJumps(mHandle); }
+
+  double getActionFromX() { return nativeActionFromX(handle()); }
+
+  double getActionFromY() { return nativeActionFromY(handle()); }
 
   /*
    * Right before writing the correction. Its scroll callback then counts as ours.
@@ -279,6 +300,14 @@ final class ShadowListScrollSync {
    */
   void requestAnchor(double offsetX, double offsetY) { nativeRequestAnchor(handle(), offsetX, offsetY, mOut); }
 
+  /*
+   * The reached flags JS set. Every later patch carries them, so an update merged into a newer
+   * one or built on an older mounted state does not lose them.
+   */
+  void setStartReachedEnabled(boolean enabled) { nativeSetStartReachedEnabled(handle(), enabled); }
+
+  void setEndReachedEnabled(boolean enabled) { nativeSetEndReachedEnabled(handle(), enabled); }
+
   boolean isCurrentUserScrolled() { return nativeIsCurrentUserScrolled(handle()); }
 
   int getCurrentScrollPhase() { return (int)nativeGetCurrentScrollPhase(handle()); }
@@ -317,6 +346,8 @@ final class ShadowListScrollSync {
     double commandSequence,
     double animationSequence,
     double animationOffset,
+    boolean animationJumps,
+    double animationFrom,
     double bandLow,
     double bandHigh);
   private static native void nativeSetApplyingContentSize(long handle, boolean applying);
@@ -340,6 +371,9 @@ final class ShadowListScrollSync {
     double scrollPhase,
     boolean commitEveryFrame,
     double[] out);
+  private static native boolean nativeActionJumps(long handle);
+  private static native double nativeActionFromX(long handle);
+  private static native double nativeActionFromY(long handle);
   private static native void nativeArm(long handle, double offsetX, double offsetY, boolean animated);
   private static native void nativeDisarm(long handle);
   private static native void nativeMomentumStopped(long handle);
@@ -365,6 +399,8 @@ final class ShadowListScrollSync {
   private static native boolean nativeLand(long handle, double offsetX, double offsetY, double[] out);
   private static native boolean nativeIsLanding(long handle);
   private static native void nativeRequestAnchor(long handle, double offsetX, double offsetY, double[] out);
+  private static native void nativeSetStartReachedEnabled(long handle, boolean enabled);
+  private static native void nativeSetEndReachedEnabled(long handle, boolean enabled);
   private static native boolean nativeIsCurrentUserScrolled(long handle);
   private static native double nativeGetCurrentScrollPhase(long handle);
 }

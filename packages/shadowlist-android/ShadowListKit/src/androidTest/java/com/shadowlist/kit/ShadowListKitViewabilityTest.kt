@@ -41,7 +41,7 @@ class ShadowListKitViewabilityTest {
     override fun sizeForHeaderInSection(listView: ShadowListKitListView, section: Int, crossSize: Int): Int = 20
   }
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
-  private fun main(body: () -> Unit) = instrumentation.runOnMainSync(body)
+  private fun onMain(body: () -> Unit) = instrumentation.runOnMainSync(body)
   private fun fixture(rows: Rows = Rows(), body: (Activity, ShadowListKitListView) -> Unit) {
     val context = instrumentation.context
     val activity = instrumentation.startActivitySync(
@@ -52,7 +52,7 @@ class ShadowListKitViewabilityTest {
     )
     lateinit var list: ShadowListKitListView
     try {
-      main {
+      onMain {
         list = ShadowListKitListView(activity)
         list.registerCell("row") { ShadowListKitListCell(it, "row") }
         list.dataSource = rows
@@ -64,13 +64,13 @@ class ShadowListKitViewabilityTest {
       instrumentation.waitForIdleSync()
       body(activity, list)
     } finally {
-      main { activity.finish() }
+      onMain { activity.finish() }
       instrumentation.waitForIdleSync()
     }
   }
 
   @Test fun pairs_override_single_and_equal_config_replacement_keeps_emitted_keys() = fixture { _, list ->
-    main {
+    onMain {
       var single = 0
       var first = 0
       var replacement = 0
@@ -101,7 +101,7 @@ class ShadowListKitViewabilityTest {
     val delivered = CountDownLatch(1)
     var interacted = 0L
     var elapsed = 0L
-    main {
+    onMain {
       list.viewabilityConfig = ShadowListKitViewabilityConfig(minimumViewTime = 100.0, waitForInteraction = true)
       list.onViewableItemsChanged = {
         elapsed = SystemClock.uptimeMillis() - interacted
@@ -111,7 +111,7 @@ class ShadowListKitViewabilityTest {
       list.layoutPass()
     }
     assertFalse(delivered.await(140, TimeUnit.MILLISECONDS))
-    main {
+    onMain {
       interacted = SystemClock.uptimeMillis()
       list.recordInteraction()
     }
@@ -122,29 +122,29 @@ class ShadowListKitViewabilityTest {
 
   @Test fun replacement_and_detach_cancel_pending_delivery() = fixture { activity, list ->
     val delivered = CountDownLatch(1)
-    main {
+    onMain {
       list.viewabilityConfig = ShadowListKitViewabilityConfig(minimumViewTime = 80.0)
       list.onViewableItemsChanged = { delivered.countDown() }
       list.viewabilityConfig = ShadowListKitViewabilityConfig(minimumViewTime = 300.0, waitForInteraction = true)
     }
     assertFalse(delivered.await(120, TimeUnit.MILLISECONDS))
-    main {
+    onMain {
       list.recordInteraction()
       (list.parent as FrameLayout).removeView(list)
     }
     assertFalse(delivered.await(350, TimeUnit.MILLISECONDS))
-    main {
+    onMain {
       (activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as FrameLayout)
         .addView(list, FrameLayout.LayoutParams(200, 100))
     }
     instrumentation.waitForIdleSync()
     assertFalse(delivered.await(350, TimeUnit.MILLISECONDS))
-    main { list.recordInteraction() }
+    onMain { list.recordInteraction() }
     assertTrue(delivered.await(2, TimeUnit.SECONDS))
   }
 
   @Test fun callback_replacement_and_detach_do_not_dispatch_stale_followups() = fixture { _, list ->
-    main {
+    onMain {
       var first = 0
       var stale = 0
       list.viewabilityConfigCallbackPairs = listOf(
@@ -168,7 +168,7 @@ class ShadowListKitViewabilityTest {
         _,
         list
       ->
-      main {
+      onMain {
         list.numberOfColumns = 2
         list.reloadData()
         list.layoutPass()
@@ -187,7 +187,7 @@ class ShadowListKitViewabilityTest {
       _,
       list
     ->
-    main {
+    onMain {
       var info: ShadowListKitViewableItemsChangedInfo? = null
       list.onViewableItemsChanged = { info = it }
       assertEquals(listOf("public-0", "public-1"), info!!.viewableItems.map { it.key })
@@ -205,7 +205,7 @@ class ShadowListKitViewabilityTest {
   @Test fun removal_after_reorder_keeps_the_last_emitted_public_identity() {
     val source = SectionRows(stableSectionKeys = true)
     fixture(source) { _, list ->
-      main {
+      onMain {
         var info: ShadowListKitViewableItemsChangedInfo? = null
         list.onViewableItemsChanged = { info = it }
         java.util.Collections.swap(source.keys, 0, 1)
@@ -226,7 +226,7 @@ class ShadowListKitViewabilityTest {
   }
 
   @Test fun user_scroll_entry_unlocks_waiting_without_a_programmatic_unlock() = fixture { _, list ->
-    main {
+    onMain {
       var calls = 0
       list.viewabilityConfig = ShadowListKitViewabilityConfig(waitForInteraction = true)
       list.onViewableItemsChanged = { calls++ }
@@ -241,7 +241,7 @@ class ShadowListKitViewabilityTest {
   @Test fun reload_only_delivers_the_immutable_frame_before_its_next_frame() {
     val source = Rows()
     fixture(source) { _, list ->
-      main {
+      onMain {
         val events = mutableListOf<String>()
         var reloaded = false
         val config = ShadowListKitViewabilityConfig(itemVisiblePercentThreshold = 50.0)

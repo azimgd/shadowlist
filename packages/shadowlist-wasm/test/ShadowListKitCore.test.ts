@@ -36,10 +36,17 @@ function scrollGesture(firesScrollend = true) {
   const timers = new Map<number, { at: number; run: () => void }>();
   const frames = new Map<number, (time: number) => void>();
   const listeners = new Map<string, (event: object) => void>();
+  const windowListeners = new Map<string, (event: object) => void>();
   const events: unknown[] = [];
+  // A row of the list, which a touch inside the list starts on.
+  const row = {};
   const list = {
     offset: 25,
     movedElsewhere: false,
+    row,
+    contains: (node: object) => node === row,
+    // Runs inside the layout of an animation step, like a delegate callback does.
+    duringStep: null as (() => void) | null,
     snapTarget: (offset: number) => offset,
     addEventListener: (name: string, run: (event: object) => void) =>
       listeners.set(name, run),
@@ -51,7 +58,13 @@ function scrollGesture(firesScrollend = true) {
     scrollingEnded: (command: boolean) => events.push(['end', command]),
     scrollStep: (offset: number) => {
       list.offset = offset;
+      list.duringStep?.();
     },
+  };
+  const page = {
+    addEventListener: (name: string, run: (event: object) => void) =>
+      windowListeners.set(name, run),
+    removeEventListener: (name: string) => windowListeners.delete(name),
   };
   const exports = {} as {
     ShadowListKitScrollGesture: new (
@@ -61,7 +74,7 @@ function scrollGesture(firesScrollend = true) {
   runInNewContext(code, {
     exports,
     require: () => ({ ShadowListKitCore, easeOut }),
-    window: firesScrollend ? { onscrollend: null } : {},
+    window: firesScrollend ? { ...page, onscrollend: null } : page,
     performance: { now: () => now },
     setTimeout: (run: () => void, delay: number) => {
       const id = ++nextId;
@@ -85,8 +98,13 @@ function scrollGesture(firesScrollend = true) {
     timers,
     frames,
     listeners,
+    windowListeners,
     event(name: string, event: object = {}) {
       listeners.get(name)?.(event);
+    },
+    // An event no element of the list is under, which only the window hears.
+    windowEvent(name: string, event: object = {}) {
+      windowListeners.get(name)?.(event);
     },
     advance(milliseconds: number) {
       const until = now + milliseconds;
@@ -118,7 +136,7 @@ test('gesture holds an ended touch until the last finger lifts', () => {
   h.event('scrollend');
   h.advance(0);
   assert.deepEqual(h.events, ['gesture', 'drag']);
-  h.event('touchend', { touches: [{}] });
+  h.event('touchend', { touches: [{ target: h.list.row }] });
   assert.equal(h.gesture.isTracking, true);
   h.event('touchend', { touches: [] });
   assert.deepEqual(h.events, [
@@ -257,6 +275,72 @@ test('gesture detach cancels completion and frames and clears its readable phase
     assert.equal(h.frames.size, 0);
     assert.equal(h.listeners.size, 0);
   }
+});
+
+test('gesture lets go when the last finger on the list lifts while one rests elsewhere', () => {
+  const h = scrollGesture();
+  h.event('touchstart');
+  h.event('touchend', { touches: [{ target: {} }] });
+  assert.equal(h.gesture.isTracking, false);
+  assert.deepEqual(h.events.at(-1), ['end', false]);
+});
+
+test('gesture hears a mouse release outside the list and stops listening for it', () => {
+  const h = scrollGesture();
+  h.event('pointerdown', { pointerType: 'mouse', target: h.list });
+  assert.equal(h.gesture.isTracking, true);
+  assert.equal(h.windowListeners.size, 2);
+  h.windowEvent('pointerup', { pointerType: 'mouse' });
+  assert.equal(h.gesture.isTracking, false);
+  assert.equal(h.windowListeners.size, 0);
+  assert.deepEqual(h.events.at(-2), ['release', false]);
+  assert.deepEqual(h.events.at(-1), ['end', false]);
+  h.event('pointerdown', { pointerType: 'mouse', target: h.list });
+  h.gesture.detach();
+  assert.equal(h.windowListeners.size, 0);
+});
+
+test('gesture leaves a command running when the touch that held it lifts', () => {
+  const h = scrollGesture();
+  h.event('touchstart');
+  h.gesture.animateTo(() => 100);
+  h.event('touchend', { touches: [] });
+  assert.deepEqual(h.events.at(-1), ['release', false]);
+  assert.equal(h.gesture.isAnimating, true);
+  assert.equal(h.frames.size, 1);
+  h.frame(ShadowListKitCore.COMMAND_DURATION_MS);
+  assert.equal(h.list.offset, 100);
+  assert.deepEqual(h.events.at(-1), ['end', true]);
+  assert.equal(
+    h.events.filter((event) => Array.isArray(event) && event[0] === 'end')
+      .length,
+    1
+  );
+});
+
+test('gesture step leaves an animation its own layout stopped or replaced', () => {
+  const stopped = scrollGesture();
+  stopped.gesture.animateTo(() => 100);
+  stopped.list.duringStep = () => stopped.gesture.stop();
+  stopped.frame(16);
+  assert.equal(stopped.frames.size, 0);
+  assert.equal(stopped.gesture.isAnimating, false);
+  assert.deepEqual(stopped.events, []);
+
+  const replaced = scrollGesture();
+  replaced.gesture.animateTo(() => 100);
+  replaced.list.duringStep = () => {
+    replaced.list.duringStep = null;
+    replaced.gesture.animateTo(() => 300);
+  };
+  // The last frame of the first command, whose layout starts the second.
+  replaced.frame(ShadowListKitCore.COMMAND_DURATION_MS);
+  assert.equal(replaced.frames.size, 1);
+  assert.equal(replaced.gesture.isAnimating, true);
+  assert.deepEqual(replaced.events, []);
+  replaced.frame(ShadowListKitCore.COMMAND_DURATION_MS);
+  assert.equal(replaced.list.offset, 300);
+  assert.deepEqual(replaced.events, [['end', true]]);
 });
 
 before(() => loadShadowListKit());
@@ -440,6 +524,28 @@ test('keys survive non ascii text', () => {
   runPasses(core, 0);
   assert.equal(core.indexOfKey('ключ-🙂'), 1);
   assert.equal(core.restoreAnchorState('ключ-🙂', 0), true);
+  core.destroy();
+});
+
+test('a key that is not a string is refused before it reaches the heap', () => {
+  const { core, rows, state } = laidOutCore(20);
+  const numeric = [7, 8] as unknown as string[];
+  assert.throws(() => core.setNonAnchorKeys(numeric), TypeError);
+  assert.throws(() => core.indexOfKey(7 as unknown as string), TypeError);
+  assert.throws(
+    () => core.restoreAnchorState(7 as unknown as string, 0),
+    TypeError
+  );
+  assert.throws(() => state.insertRows(core, rows, [0, 1], numeric), TypeError);
+  const next = [...rows, ...numeric];
+  assert.throws(
+    () => state.commitKeys(core, rows, next, keySplice(rows, next), {}),
+    TypeError
+  );
+  // The calls after still have their room: the keys held are the ones from before.
+  runPasses(core, 0);
+  assert.equal(core.rowCount, 20);
+  assert.equal(core.indexOfKey(rows[19]!), 19);
   core.destroy();
 });
 

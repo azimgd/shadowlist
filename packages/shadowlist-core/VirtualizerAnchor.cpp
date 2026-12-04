@@ -122,6 +122,7 @@ void requestAnchor(
  * end down and leave the row behind.
  * A clamp started during a gesture aims at the end. The host shifts a moving view by
  * the correction instead of writing it, and only an end target is reached that way.
+ * A list that lost every row clamps too. What is left, like an empty state, starts at the top.
  */
 void requestShrinkClamp(
   Container& container,
@@ -132,8 +133,7 @@ void requestShrinkClamp(
   bool hadRowsBefore,
   bool reportedBeforeWrite) {
   if (
-    !reportedBeforeWrite && !container.inverted && frame.rowCount > 0 &&
-    frame.currentOffset > frame.maxOffset + OFFSET_MOVED_THRESHOLD &&
+    !reportedBeforeWrite && !container.inverted && frame.currentOffset > frame.maxOffset + OFFSET_MOVED_THRESHOLD &&
     frame.totalSize < frame.previousTotalForScrollToEnd) {
     /*
      * Only when no anchor will place the view. The shrink is often above the viewport, and
@@ -162,9 +162,11 @@ void requestShrinkClamp(
 /*
  * Step 1. Scroll to an index. Returns true when the command starts this frame.
  */
-bool requestScrollToRow(Container& container, const ScrollFrame& frame) {
+bool requestScrollToRow(Container& container, const ScrollFrame& frame, bool hadRowsBefore) {
   bool requested = false;
-  if (container.state.scrollToRowTarget != UNDEFINED_INDEX) {
+  // A request made before any row exists waits for the rows. Its index means nothing yet.
+  bool waitsForRows = frame.rowCount == 0 && !hadRowsBefore;
+  if (container.state.scrollToRowTarget != UNDEFINED_INDEX && !waitsForRows) {
     if (container.state.scrollToRowTarget < frame.rowCount) {
       /*
        * Follow the row itself, not a fixed offset. Its offset is a guess at first, and
@@ -238,6 +240,9 @@ void requestOpeningBottomPin(Container& container, const ScrollFrame& frame, boo
  * sizes. A row measured after that would move the end with nothing left to follow it.
  * An inverted list then rests on its bottom again, also when the view was already there.
  * A drag cancels it, momentum does not.
+ * It replaces a correction that aims at a row, also when the view was already at the end. A host
+ * that animates there itself holds corrections back on the way. One left running would take the
+ * view back to its row once the command is done.
  */
 void requestScrollToEnd(Container& container, const ScrollFrame& frame) {
   if (container.state.pendingScrollToEnd && frame.rowCount > 0 && frame.windowSize > 0.0) {
@@ -247,6 +252,9 @@ void requestScrollToEnd(Container& container, const ScrollFrame& frame) {
     if (atBottom && totalStable && hasTrustedEnd(container)) {
       container.state.pendingScrollToEnd = false;
       container.state.invertedBottomReleased = false;
+      if (container.state.operation && container.state.operation->target.mode == AnchorMode::Row) {
+        container.state.operation.reset();
+      }
     } else {
       requestFixed(container, OperationType::ScrollToEnd);
     }
@@ -598,13 +606,18 @@ bool Virtualizer::resolveScroll(
   std::size_t rowCount = container.revision.rows.size();
   container.state.offsetCorrected = false;
 
-  // An emptied list starts over. An inverted list sticks to the bottom again when rows arrive.
+  /*
+   * An emptied list starts over. An inverted list sticks to the bottom again when rows arrive.
+   * A scroll to the end asked of a list that had no rows yet stays and waits for them.
+   */
   if (rowCount == 0) {
     container.state.invertedInitialized = false;
     container.state.invertedBottomReleased = false;
     container.state.invertedOpeningPin = false;
     container.state.operation.reset();
-    container.state.pendingScrollToEnd = false;
+    if (hadRowsBefore) {
+      container.state.pendingScrollToEnd = false;
+    }
   }
 
   ScrollFrame frame;
@@ -627,7 +640,7 @@ bool Virtualizer::resolveScroll(
    * Set when a scroll command arrives this frame. The command owns the offset. Holding
    * the old visible content must not pull the view back.
    */
-  bool commandRequestedThisFrame = requestScrollToRow(container, frame);
+  bool commandRequestedThisFrame = requestScrollToRow(container, frame, hadRowsBefore);
   if (requestScrollToStart(container, frame)) {
     commandRequestedThisFrame = true;
   }

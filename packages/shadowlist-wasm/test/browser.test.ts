@@ -546,6 +546,88 @@ browserTest(
   }
 );
 
+browserTest(
+  'an inverted list at its end stays there when a cross size change resizes its rows',
+  async (tab) => {
+    await makeList(tab, '{ inverted: true, crossSized: true }', 'end');
+    const ends = await tab.evaluate(`(async () => {
+    const ends = [];
+    for (const width of ['800px', '300px', '400px']) {
+      list.style.width = width;
+      await frames(3);
+      const rows = visible();
+      ends.push({ atEnd: atEnd() && list.atEnd, last: rows[rows.length - 1].key });
+    }
+    return ends;
+  })()`);
+    assert.deepEqual(ends, [
+      { atEnd: true, last: 'k999' },
+      { atEnd: true, last: 'k999' },
+      { atEnd: true, last: 'k999' },
+    ]);
+    // A reader who left the end keeps the row at the viewport start instead.
+    const held = await tab.evaluate(`(async () => {
+    list.scrollToItem(500);
+    await frames(3);
+    const before = anchor();
+    list.style.width = '300px';
+    await frames(3);
+    const after = anchor();
+    return { before: [before.key, before.start], after: [after.key, after.start] };
+  })()`);
+    assert.deepEqual(held, { before: ['k500', 0], after: ['k500', 0] });
+  }
+);
+
+browserTest(
+  'an inverted list at its end stays there when only its size along the axis changes',
+  async (tab) => {
+    await makeList(tab, '{ inverted: true }', 'end');
+    const ends = await tab.evaluate(`(async () => {
+    const ends = [];
+    for (const height of ['850px', '600px', '300px', '600px', '900px', '600px']) {
+      list.style.height = height;
+      await frames(4);
+      const rows = visible();
+      ends.push({ atEnd: atEnd() && list.atEnd, last: rows[rows.length - 1].key });
+    }
+    return { ends, reported: list.events.atEnd };
+  })()`);
+    assert.deepEqual(ends, {
+      ends: Array.from({ length: 6 }, () => ({ atEnd: true, last: 'k999' })),
+      reported: [],
+    });
+  }
+);
+
+browserTest(
+  'a cross size change and back keeps the place in a row that got shorter than it',
+  async (tab) => {
+    for (const layout of [
+      '{ crossSized: true }',
+      '{ inverted: true, crossSized: true }',
+    ]) {
+      await makeList(tab, layout);
+      const held = await tab.evaluate(`(async () => {
+      list.scrollToItem(500);
+      await frames(3);
+      // 60 of the row's 80. At twice the width the whole row is 40, and 107 at 300.
+      list.scrollTop += 60;
+      await frames(6);
+      const places = [];
+      for (const width of ['400px', '800px', '400px', '800px', '300px', '400px']) {
+        list.style.width = width;
+        await frames(3);
+        places.push(positionOf('k500'));
+      }
+      return places;
+    })()`);
+      // The row starts above the viewport start by the same part of its size at every width.
+      assert.deepEqual(held, [-60, -30, -60, -30, -80, -60], layout);
+    }
+  }
+);
+
 browserTest('a list moved in the page keeps its row', async (tab) => {
   for (const layout of ['{}', '{ inverted: true }', '{ horizontal: true }']) {
     await makeList(tab, layout, 'middle');
@@ -943,6 +1025,100 @@ browserTest('a non anchor item never holds the visible items', async (tab) => {
     assert.notEqual(moved[nonAnchor ? 0 : 1], 0, `nonAnchor ${nonAnchor}`);
   }
 });
+
+browserTest(
+  'rows and the header are measured at their layout size under a scale',
+  async (tab) => {
+    const measured = await tab.evaluate<{ row: number; first: number }>(
+      `(async () => {
+      const list = make({ count: 50 });
+      const header = document.createElement('div');
+      header.style.minHeight = '40px';
+      list.headerView = header;
+      list.style.transformOrigin = '0 0';
+      list.style.transform = 'scale(0.5)';
+      await frames(3);
+      const rect = list.rectForItem(0);
+      return { row: rect.height, first: rect.y };
+    })()`
+    );
+    // Row 0 of the fixture is 30 pixels of content, and it starts after the 40 of the header.
+    assert.deepEqual(measured, { row: 30, first: 40 });
+  }
+);
+
+browserTest('a long run of items inserts in one call', async (tab) => {
+  await makeList(tab, '{}');
+  const inserted = await tab.evaluate<{
+    count: number;
+    last: string;
+    gaps: unknown[];
+  }>(`(async () => {
+    list.appendRows(200000);
+    await frames(3);
+    return { count: list.itemCount, last: list.keys[list.keys.length - 1], gaps: blanks() };
+  })()`);
+  assert.deepEqual(inserted, { count: 201000, last: 'k200999', gaps: [] });
+});
+
+browserTest('a key that is not a string is refused', async (tab) => {
+  await makeList(tab, '{ count: 10 }');
+  const refused = await tab.evaluate<{ error: string; count: number }>(
+    `(async () => {
+    const source = list.dataSource;
+    list.dataSource = { ...source, keyForItem: (_, index) => index };
+    let error = 'none';
+    try {
+      list.reloadData();
+    } catch (thrown) {
+      error = thrown.constructor.name;
+    }
+    list.dataSource = source;
+    list.reloadData();
+    await frames(2);
+    return { error, count: visible().length };
+  })()`
+  );
+  assert.equal(refused.error, 'TypeError');
+  assert.ok(refused.count > 0);
+});
+
+browserTest(
+  'a list removed by a callback of its layout pass keeps its core until the pass ends',
+  async (tab) => {
+    const seen = await tab.evaluate<{
+      during: boolean;
+      after: boolean;
+      rows: number;
+      gaps: unknown[];
+    }>(`(async () => {
+      const list = make({ count: 50 });
+      const source = list.dataSource;
+      const seen = {};
+      list.dataSource = {
+        ...source,
+        cellForItem: (view, index) => {
+          if (!('during' in seen)) {
+            list.remove();
+            seen.during = list.liveCore !== null;
+          }
+          return source.cellForItem(view, index);
+        },
+      };
+      await frames(2);
+      seen.after = list.liveCore !== null;
+      document.body.append(list);
+      await frames(3);
+      seen.rows = visible(list).length;
+      seen.gaps = blanks(list);
+      return seen;
+    })()`);
+    assert.equal(seen.during, true);
+    assert.equal(seen.after, false);
+    assert.ok(seen.rows > 0);
+    assert.deepEqual(seen.gaps, []);
+  }
+);
 
 test(
   'actual web routes mount their cells',

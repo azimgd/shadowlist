@@ -132,7 +132,7 @@ static id ShadowListKitHeadingTarget(UIView *view)
 
 - (NSInteger)accessibilityElementCount
 {
-  return [self accessibilityRowCount] + (_headerView ? 1 : 0) + (_footerView ? 1 : 0);
+  return [self accessibilityRowCount] + (_headerView ? 1 : 0) + (_footerView ? 1 : 0) + (_sectionIndex ? 1 : 0);
 }
 
 /*
@@ -153,7 +153,10 @@ static id ShadowListKitHeadingTarget(UIView *view)
     return index == 0 ? _headerView : nil;
   }
   if (row >= rows) {
-    return row == rows ? _footerView : nil;
+    if (row == rows && _footerView) {
+      return _footerView;
+    }
+    return row == rows + (_footerView ? 1 : 0) ? _sectionIndex : nil;
   }
   UIView *empty = [self shownEmptyView];
   if (empty) {
@@ -244,8 +247,11 @@ static id ShadowListKitHeadingTarget(UIView *view)
   if (element && element == _headerView) {
     return 0;
   }
-  if (element && element == _footerView) {
+  if (element && element == _sectionIndex) {
     return [self accessibilityElementCount] - 1;
+  }
+  if (element && element == _footerView) {
+    return [self accessibilityRowCount] + (_headerView ? 1 : 0);
   }
   if (element && element == [self shownEmptyView]) {
     return _headerView ? 1 : 0;

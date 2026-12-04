@@ -30,12 +30,13 @@ void ShadowListViewComponentDescriptor::adopt(ShadowNode& shadowNode) const {
    * A React commit clones the list with the state React last saw, which can be several
    * reports old, for example still holding the offset from before a correction. Fabric
    * catches up later in the commit, but update() would already have anchored on the old
-   * offset and moved the content by the difference. So read the newest state instead.
+   * offset and moved the content by the difference. So the clone takes the newest committed
+   * state first.
    */
-  const auto& adoptedState = shadowNode.getState();
-  const auto newerState = adoptedState->getMostRecentStateIfObsolete();
-  auto& shadowlistViewState =
-    static_cast<const ShadowListViewShadowNode::ConcreteState&>(newerState ? *newerState : *adoptedState);
+  [[maybe_unused]] bool tookCommittedState = shadowlistViewShadowNode.adoptCommittedState();
+  // Held here. A live report below gives the node a new state.
+  const auto adoptedState = shadowNode.getState();
+  auto& shadowlistViewState = static_cast<const ShadowListViewShadowNode::ConcreteState&>(*adoptedState);
   auto& shadowlistViewEventEmitter =
     static_cast<const ShadowListViewShadowNode::ConcreteEventEmitter&>(*shadowNode.getEventEmitter());
 
@@ -47,7 +48,7 @@ void ShadowListViewComponentDescriptor::adopt(ShadowNode& shadowNode) const {
    * the same offset the core used. A state with an offset of our own to apply, like a scroll
    * command, is left alone.
    */
-  bool tookLiveReport = adoptLiveScrollReport(shadowlistViewShadowNode, shadowlistViewState.getData());
+  bool tookLiveReport = shadowlistViewShadowNode.takeLiveScrollReport();
 
   /*
    * Take a reference. A copy of the state costs allocations and refcount bumps on every
@@ -55,10 +56,10 @@ void ShadowListViewComponentDescriptor::adopt(ShadowNode& shadowNode) const {
    */
   const auto& shadowlistViewStateData =
     tookLiveReport ? shadowlistViewShadowNode.getStateData() : shadowlistViewState.getData();
-  if (newerState) {
+  if (tookCommittedState) {
     SHADOWLIST_LOG(
-      "adopt: obsolete state rev=%zu -> newest rev=%zu off=(%.1f,%.1f)", adoptedState->getRevision(),
-      newerState->getRevision(), shadowlistViewStateData.offsetX_, shadowlistViewStateData.offsetY_);
+      "adopt: took the committed state rev=%zu off=(%.1f,%.1f)", adoptedState->getRevision(),
+      shadowlistViewStateData.offsetX_, shadowlistViewStateData.offsetY_);
   }
   auto shadowlistViewLayoutMetrics = static_cast<YogaLayoutableShadowNode&>(shadowNode).getLayoutMetrics();
 
@@ -133,18 +134,55 @@ void ShadowListViewComponentDescriptor::adopt(ShadowNode& shadowNode) const {
    * prop gives the initial index. The core picks which wins and scrolls once per target.
    * An animated command only gets an estimate here, which the layout pass publishes. The
    * host animates there and sends the same command again without the animation.
+   * A far one starts close to its target, over the rows JS mounted for it, see
+   * commandApproachOffset.
    */
+  std::size_t seedRow = azimgd::shadowlist::UNDEFINED_INDEX;
   bool animatedCommand = shadowlistViewStateData.scrollIndexAnimated_;
+  double animatedSequence = shadowlistViewStateData.scrollIndexSequence_;
+  // A command that waited for rows was replaced or given its estimate.
   if (
-    animatedCommand && callbacksCache &&
-    shadowlistViewStateData.scrollIndexSequence_ > callbacksCache->animationSequence) {
+    callbacksCache && callbacksCache->animationWaitSequence != 0.0 &&
+    (!animatedCommand || animatedSequence != callbacksCache->animationWaitSequence ||
+     animatedSequence <= callbacksCache->animationSequence)) {
+    callbacksCache->animationWaitSequence = 0.0;
+  }
+  if (
+    animatedCommand && callbacksCache && animatedSequence > callbacksCache->animationSequence &&
+    animatedSequence != callbacksCache->animationWaitSequence) {
     auto target = azimgd::shadowlist::commandTargetOffset(
       *containerManager, shadowlistViewStateData.scrollIndex_, shadowlistViewStateData.scrollIndexViewPosition_,
       shadowlistViewStateData.scrollIndexViewOffset_);
     if (target) {
-      callbacksCache->animationSequence = shadowlistViewStateData.scrollIndexSequence_;
-      callbacksCache->animationOffset = *target;
+      double offset =
+        shadowlistViewProps.horizontal ? shadowlistViewStateData.offsetX_ : shadowlistViewStateData.offsetY_;
+      auto approach = azimgd::shadowlist::commandApproachOffset(
+        *containerManager, offset, *target, shadowlistViewShadowNode.getMountedRows(*containerManager));
+      /*
+       * JS mounts the rows around a command's row before it sends the command. It cannot for an
+       * offset. A far one waits for the rows: this asks for them, and the layout pass of JS's
+       * answer publishes the estimate, see ShadowListViewShadowNode::publishLayoutState.
+       */
+      bool far =
+        std::fabs(*target - offset) > azimgd::shadowlist::FAR_COMMAND_WINDOWS * containerManager->getWindowSize();
+      bool waits = !approach && far && mountDriver && *target > 0.0 &&
+                   shadowlistViewStateData.scrollIndex_ == azimgd::shadowlist::SCROLL_TO_OFFSET_INDEX;
+      if (waits) {
+        callbacksCache->animationWaitSequence = animatedSequence;
+        callbacksCache->animationWaitGeneration = shadowlistViewProps.mountedGeneration;
+        callbacksCache->animationWaitOffset = *target;
+        seedRow = azimgd::shadowlist::rowIndexAtOffset(*containerManager, *target);
+      } else {
+        callbacksCache->animationSequence = animatedSequence;
+        callbacksCache->animationOffset = *target;
+        callbacksCache->animationJumps = approach.has_value();
+        callbacksCache->animationFrom = approach.value_or(0.0);
+      }
     }
+  }
+  if (callbacksCache && shadowlistViewStateData.scrollIndexSequence_ > callbacksCache->revealedCommandSequence) {
+    callbacksCache->revealedCommandSequence = shadowlistViewStateData.scrollIndexSequence_;
+    callbacksCache->revealConcealedRows = true;
   }
   containerManager->requestScrollToRow(
     shadowlistViewStateData.scrollIndex_, animatedCommand ? 0.0 : shadowlistViewStateData.scrollIndexSequence_,
@@ -300,6 +338,9 @@ void ShadowListViewComponentDescriptor::adopt(ShadowNode& shadowNode) const {
       shadowlistViewProps, std::static_pointer_cast<const ShadowListViewShadowNode::ConcreteEventEmitter>(eventEmitter),
       !sameProps || keysChanged);
   }
+  if (mountDriver && seedRow != azimgd::shadowlist::UNDEFINED_INDEX) {
+    mountDriver->requestSeed(seedRow);
+  }
 
   // If the core throws, skip the frame instead of failing the commit. The next frame recovers.
   try {
@@ -337,9 +378,12 @@ void ShadowListViewComponentDescriptor::adopt(ShadowNode& shadowNode) const {
     bool commandPendingChanged =
       shadowlistViewStateData.commandPending_ != shadowlistViewShadowNode.hasPendingCommand();
     bool spanGeometryChanged = (hadSpans || containerManager->state.hasRowSpans) && !sameProps;
+    // JS answered a far command's request for rows. The layout pass publishes its estimate.
+    bool animationAnswered = geometryCache && geometryCache->animationWaitSequence != 0.0 &&
+                             geometryCache->animationWaitGeneration != shadowlistViewProps.mountedGeneration;
     if (
       containerManager->state.offsetCorrected || geometryStale || rowsConcealed || bandStale || commandPendingChanged ||
-      spanGeometryChanged) {
+      spanGeometryChanged || animationAnswered) {
       shadowlistViewShadowNode.dirtyLayout();
     }
     /*
@@ -441,24 +485,6 @@ void ShadowListViewComponentDescriptor::viewableRulesFromProps(
   if (rules.empty()) {
     rules.push_back({});
   }
-}
-
-bool ShadowListViewComponentDescriptor::adoptLiveScrollReport(
-  ShadowListViewShadowNode& listShadowNode,
-  const ShadowListViewState& stateData) {
-  const auto& liveScroll = stateData.liveScroll_;
-  ShadowListLiveScroll::Report report;
-  if (!liveScroll || !liveScroll->newerReport(stateData.hostSequence_, stateData.offsetEnabled_, report)) {
-    return false;
-  }
-  SHADOWLIST_LOG(
-    "adopt: live report seq=%llu over state seq=%.0f off=(%.1f,%.1f)->(%.1f,%.1f) token=%llu phase=%.0f",
-    static_cast<unsigned long long>(report.sequence), stateData.hostSequence_, stateData.offsetX_, stateData.offsetY_,
-    report.offsetX, report.offsetY, static_cast<unsigned long long>(report.commitToken), report.scrollPhase);
-  ShadowListViewState nextStateData = stateData;
-  nextStateData.applyLiveReport(report);
-  listShadowNode.setStateData(std::move(nextStateData));
-  return true;
 }
 
 std::shared_ptr<const azimgd::shadowlist::RowKeysSnapshot> ShadowListViewComponentDescriptor::rowKeysSnapshot(

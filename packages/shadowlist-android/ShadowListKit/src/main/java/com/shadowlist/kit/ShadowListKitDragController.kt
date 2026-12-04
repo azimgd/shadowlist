@@ -48,6 +48,11 @@ internal class ShadowListKitDragController(private val list: ShadowListKitListVi
   private var downY = 0f
   private var pressPending = false
 
+  /*
+   * The finger a touch began with. The hold and the held row follow only that one.
+   */
+  private var pointerId = MotionEvent.INVALID_POINTER_ID
+
   // The previous auto scroll frame's time, 0 before the first frame of a drag.
   private var lastFrameNanos = 0L
 
@@ -59,7 +64,8 @@ internal class ShadowListKitDragController(private val list: ShadowListKitListVi
   /*
    * A menu showed or the delegate took a long press for this touch, which owns the rest of it.
    */
-  private var holdTaken = false
+  var holdTaken = false
+    private set
 
   /*
    * A hold lifts a row that can move. On a row that cannot it shows the row's menu, and without
@@ -86,9 +92,14 @@ internal class ShadowListKitDragController(private val list: ShadowListKitListVi
    */
   fun handle(event: MotionEvent): Boolean {
     if (!list.reorderEnabled && !list.hasMenus && !hasHeldRow && !holdTaken) return false
-    touchX = event.x
-    touchY = event.y
-    list.dragBoard?.noteFinger(list, touchX, touchY)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) pointerId = event.getPointerId(0)
+    // A drag begun without a touch of its own follows the first finger.
+    val pointer = if (pointerId == MotionEvent.INVALID_POINTER_ID) 0 else event.findPointerIndex(pointerId)
+    if (pointer >= 0) {
+      touchX = event.getX(pointer)
+      touchY = event.getY(pointer)
+      list.dragBoard?.noteFinger(list, touchX, touchY)
+    }
     if (holdTaken) {
       if (event.actionMasked == MotionEvent.ACTION_UP ||
         event.actionMasked == MotionEvent.ACTION_CANCEL
@@ -135,10 +146,12 @@ internal class ShadowListKitDragController(private val list: ShadowListKitListVi
       }
 
       MotionEvent.ACTION_MOVE -> {
-        val along = (list.along(event.x, event.y) - list.along(downX, downY)) / list.density
-        val cross = (list.cross(event.x, event.y) - list.cross(downX, downY)) / list.density
+        val along = (list.along(touchX, touchY) - list.along(downX, downY)) / list.density
+        val cross = (list.cross(touchX, touchY) - list.cross(downX, downY)) / list.density
         if (!ShadowListKitCore.dragPressHolds(along.toDouble(), cross.toDouble())) cancelLongPress()
       }
+
+      MotionEvent.ACTION_POINTER_UP -> if (liftsFinger(event)) cancelLongPress()
 
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> cancelLongPress()
     }
@@ -150,14 +163,23 @@ internal class ShadowListKitDragController(private val list: ShadowListKitListVi
     list.removeCallbacks(longPress)
   }
 
+  /*
+   * Whether the finger the touch began with lifts while another one stays down.
+   */
+  private fun liftsFinger(event: MotionEvent): Boolean =
+    event.getPointerId(event.actionIndex) == pointerId || pointerId == MotionEvent.INVALID_POINTER_ID
+
   private fun followTouch(event: MotionEvent) {
     when (event.actionMasked) {
       MotionEvent.ACTION_MOVE -> {
-        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) movedSinceLift = true
+        if (abs(touchX - downX) > touchSlop || abs(touchY - downY) > touchSlop) movedSinceLift = true
         update()
       }
 
       MotionEvent.ACTION_UP -> end(true)
+
+      // The row drops where its finger let go of it, whatever else touches the list.
+      MotionEvent.ACTION_POINTER_UP -> if (liftsFinger(event)) end(true)
 
       MotionEvent.ACTION_CANCEL -> end(false)
     }

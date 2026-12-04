@@ -68,7 +68,13 @@ static const CFTimeInterval SL_SCROLL_TO_TOP_JUMP_MAX_WAIT = 0.5;
   if (_scrollingToTop || _scrollView.contentOffset.y <= top + 0.5) {
     return;
   }
-  // Stop any momentum first, like UIKit does.
+  /*
+   * Give an animated command up first. The write below ends its animation, and the end would
+   * land the command on its row while the view heads for the top.
+   */
+  [self giveUpAnimatedCommand];
+  _scrollSync.momentumStopped();
+  // Stop any momentum, like UIKit does.
   [_scrollView setContentOffset:_scrollView.contentOffset animated:NO];
   [self endStoppedMomentum];
 

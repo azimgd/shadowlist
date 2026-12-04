@@ -70,11 +70,19 @@ bool ListSelection::selectRange(const std::vector<std::string>& keys, std::vecto
   }
   std::unordered_set<std::string> next(keys.begin(), keys.end());
   bool changed = false;
+  // The keys leaving the range go in one sweep. A deselect each would search the keys every time.
+  bool dropped = false;
   for (const std::string& previous : range_) {
-    if (next.count(previous) == 0 && deselect(previous)) {
+    if (next.count(previous) == 0 && set_.erase(previous) > 0) {
       deselected.push_back(previous);
-      changed = true;
+      dropped = true;
     }
+  }
+  if (dropped) {
+    keys_.erase(
+      std::remove_if(keys_.begin(), keys_.end(), [&](const std::string& key) { return set_.count(key) == 0; }),
+      keys_.end());
+    changed = true;
   }
   for (const std::string& key : keys) {
     if (set_.insert(key).second) {

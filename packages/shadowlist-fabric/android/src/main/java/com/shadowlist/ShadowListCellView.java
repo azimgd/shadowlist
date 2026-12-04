@@ -55,6 +55,14 @@ public class ShadowListCellView extends ViewGroup {
    */
   private String mRowKey = "";
 
+  /*
+   * Whether the pinned section header overlay shows this row in its place. The row is then not
+   * drawn and not in the accessibility tree, whatever visibility it was given, which is kept
+   * for when the overlay moves on.
+   */
+  private boolean mUnderPinnedCopy = false;
+  private int mOwnVisibility = View.VISIBLE;
+
   public ShadowListCellView(Context context) {
     super(context);
     init(context);
@@ -169,6 +177,19 @@ public class ShadowListCellView extends ViewGroup {
   }
 
   public String getRowKey() { return mRowKey; }
+
+  void setUnderPinnedCopy(boolean under) {
+    if (under != mUnderPinnedCopy) {
+      mUnderPinnedCopy = under;
+      super.setVisibility(under ? View.INVISIBLE : mOwnVisibility);
+    }
+  }
+
+  @Override
+  public void setVisibility(int visibility) {
+    mOwnVisibility = visibility;
+    super.setVisibility(mUnderPinnedCopy ? View.INVISIBLE : visibility);
+  }
 
   // region Swipe actions
 
@@ -779,6 +800,11 @@ public class ShadowListCellView extends ViewGroup {
     });
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
     NativeGestureUtil.notifyNativeGestureStarted(this, event);
+    // JS hears the menu is about to show, like on iOS.
+    EventDispatcher dispatcher = eventDispatcher();
+    if (dispatcher != null) {
+      dispatcher.dispatchEvent(ShadowListActionEvent.contextMenuWillShow(UIManagerHelper.getSurfaceId(this), getId()));
+    }
     popup.show();
     return true;
   }
@@ -868,12 +894,24 @@ public class ShadowListCellView extends ViewGroup {
     mRowIndex = -1;
     mRowIndexGeneration = -1;
     mRowKey = "";
+    setUnderPinnedCopy(false);
     resetSwipe();
     removeAllViews();
     ViewParent parent = getParent();
     if (parent instanceof ViewGroup) {
       ((ViewGroup)parent).removeView(this);
     }
+    /*
+     * The next mount only sets the props its row has. A row without actions or a menu would keep
+     * the previous row's, and their TalkBack actions.
+     */
+    mLeadingSwipeActions = null;
+    mTrailingSwipeActions = null;
+    mLeadingFullSwipe = true;
+    mTrailingFullSwipe = true;
+    mContextMenuTitle = null;
+    mContextMenuActions = null;
+    updateAccessibilityActions();
   }
 
   private void resetSwipe() {

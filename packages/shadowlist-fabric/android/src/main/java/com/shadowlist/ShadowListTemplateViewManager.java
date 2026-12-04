@@ -68,6 +68,8 @@ public class ShadowListTemplateViewManager extends ViewGroupManager<ShadowListTe
       return null;
     }
     prepared.resetForRecycle();
+    // The base class clears the label tag but leaves the description the label set.
+    prepared.setContentDescription(null);
     BackgroundStyleApplicator.reset(prepared);
     return prepared;
   }

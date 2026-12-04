@@ -341,6 +341,36 @@ describe('viewability and prefetch from native', () => {
     ]);
   });
 
+  it('pins a stickyIndices row as itself without an overlay renderer', async () => {
+    await mount(
+      <ShadowList
+        data={DATA}
+        renderItem={renderRow}
+        keyExtractor={keyOf}
+        stickyIndices={[0, 3]}
+      />
+    );
+    expect(listProps()).toMatchObject({
+      viewableEventEnabled: true,
+      stickyIndices: [0, 3],
+    });
+    await sendToList('onViewabilityChange', {
+      activeStickyIndex: 3,
+      visibleLow: 4,
+      visibleHigh: 4,
+      changes: [],
+    });
+    const overlay = renderer!.root.findAll(
+      (node) =>
+        node.props.templateType === 'sectionHeader' &&
+        typeof node.type === 'string'
+    );
+    expect(overlay).toHaveLength(1);
+    expect(
+      overlay[0]!.findAllByType(Text).map((text) => text.props.children)
+    ).toEqual(['section']);
+  });
+
   it('passes native prefetch reports to the data source', async () => {
     const prefetched: number[][] = [];
     const cancelled: number[][] = [];

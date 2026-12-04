@@ -115,6 +115,8 @@ TEST(fuzz_grid_and_horizontal_flings_never_blank) {
   };
   forEachFuzzSeed(__func__, 200, kinds, [](std::uint32_t seed, FuzzEpisode& episode) {
     AxisHost host(seed, episode);
+    // Every other seed runs on a view that never clamps itself, so the core has to.
+    host.clampsToContent = seed % 2 == 0;
     int shape = pickInt(host.rng, 0, 2);
     host.numberOfColumns = shape == 0 ? pickSize(host.rng, 2, 4) : 1;
     host.horizontal = shape == 1;
@@ -169,7 +171,7 @@ TEST(fuzz_grid_and_horizontal_flings_never_blank) {
       if (!coverage.empty()) {
         host.failWith("blank at rest: " + coverage);
       }
-      if (host.hostOffset > host.maxOffset() + FUZZ_TOLERANCE) {
+      if (restsPastEnd(host)) {
         host.failWith("rests past the end after a fling");
       }
     }

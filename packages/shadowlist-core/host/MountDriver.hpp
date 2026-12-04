@@ -52,7 +52,9 @@ struct MountedBasis {
 /*
  * A range for the renderer to mount. It goes by its edge keys, which keeps the same rows across
  * a data change on the way. A landed message only says a report came while seedPending was set. It
- * has sequence 0 and no range.
+ * has sequence 0 and no range. released says the host gave the scroll command up, and its rows
+ * unmount wherever the view is. seedIndex asks the renderer to mount the rows around that row for
+ * a scroll command it could not know the rows of, and to rebuild under a new generation.
  */
 struct MountMessage {
   std::string lowKey;
@@ -62,6 +64,8 @@ struct MountMessage {
   std::uint64_t sequence = 0;
   std::uint64_t generation = 0;
   bool landed = false;
+  bool released = false;
+  std::size_t seedIndex = UNDEFINED_INDEX;
   MountedRange range;
 };
 
@@ -80,7 +84,10 @@ public:
   void setSettings(const MountSettings& settings);
 
   /*
-   * The commit's basis. Call before its reports.
+   * The commit's basis. Call before its reports. A renderer that rebuilt its range under a new
+   * generation and kept the range it was sent, like for a scroll command, dropped the range in
+   * flight. The rows measured last then go through process again, so the range still ends up
+   * holding them when no new report comes.
    */
   void setBasis(const MountedBasis& basis);
 
@@ -110,6 +117,21 @@ public:
    */
   bool isPending() const { return pending_; }
 
+  /*
+   * The host gave up the scroll command whose rows are mounted next to the range, like when a
+   * scroll to top takes the view from an animated command. Returns the message to send now, or
+   * nothing without such rows. Every later message says so too until the renderer dropped
+   * them, since a newer message can replace this one before it is read.
+   */
+  std::optional<MountMessage> releaseSeed();
+
+  /*
+   * Ask the renderer to mount the rows around index next to its range, for a scroll command that
+   * names an offset and not a row. Returns the message to send now. Every later message asks
+   * again until the renderer answered with a new generation.
+   */
+  MountMessage requestSeed(std::size_t index);
+
 private:
   /*
    * Where the last report wants the range to end up, and what was measured then, by key.
@@ -129,6 +151,14 @@ private:
   MountSettings settings_;
   MountedBasis basis_;
   std::optional<MountedRange> report_;
+
+  /*
+   * The report was measured before the renderer's newest generation. It says where the screen
+   * is, and never that a scroll command landed.
+   */
+  bool reportCarried_ = false;
+  bool released_ = false;
+  std::size_t seedIndex_ = UNDEFINED_INDEX;
   std::optional<MountedRange> previousMeasured_;
   std::optional<Target> target_;
   std::optional<MountMessage> step_;

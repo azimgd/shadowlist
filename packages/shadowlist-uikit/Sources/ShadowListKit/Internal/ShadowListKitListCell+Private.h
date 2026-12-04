@@ -21,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readwrite, nullable) NSString *reuseIdentifier;
 @property (nonatomic, readwrite) NSInteger index;
 @property (nonatomic) NSInteger row;
+@property (nonatomic) NSInteger recycledRow;
 @property (nonatomic) NSUInteger mountGeneration;
 @property (nonatomic, strong, nullable) CALayer *separatorLayer;
 #if TARGET_OS_OSX

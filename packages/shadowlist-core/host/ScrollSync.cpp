@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace azimgd::shadowlist {
 
@@ -18,6 +19,9 @@ void ScrollSync::beginMount(const MountedScroll& state, std::shared_ptr<LiveScro
   liveScroll_ = std::move(liveScroll);
   mounting_ = true;
   reportedDuringMount_ = false;
+  if (state.dragEventSequence >= dragEventSequence_) {
+    dragEventPending_ = false;
+  }
 }
 
 MountAction ScrollSync::correction(const ViewMotion& view) {
@@ -55,6 +59,9 @@ MountAction ScrollSync::correction(const ViewMotion& view) {
       action.kind = MountAction::Kind::Animate;
       action.offsetX = horizontal_ ? state.animationOffset : view.offsetX;
       action.offsetY = horizontal_ ? view.offsetY : state.animationOffset;
+      action.jumps = state.animationJumps;
+      action.fromX = horizontal_ ? state.animationFrom : view.offsetX;
+      action.fromY = horizontal_ ? view.offsetY : state.animationFrom;
       return action;
     }
   }
@@ -306,6 +313,23 @@ ScrollPatch ScrollSync::push(const LiveScroll::Report& report) {
     patch.hasAnchorRequest = true;
     patch.anchorRequestSequence = anchorRequestSequence_;
   }
+  if (hasStartReachedEnabled_) {
+    patch.hasStartReachedEnabled = true;
+    patch.startReachedEnabled = startReachedEnabled_;
+  }
+  if (hasEndReachedEnabled_) {
+    patch.hasEndReachedEnabled = true;
+    patch.endReachedEnabled = endReachedEnabled_;
+  }
+  if (dragEventPending_) {
+    patch.hasDragEvent = true;
+    patch.dragEventSequence = dragEventSequence_;
+    patch.dragEventType = dragEvent_.type;
+    patch.dragSourceKey = dragEvent_.sourceKey;
+    patch.dragDestinationKey = dragEvent_.destinationKey;
+    patch.dragDestinationListId = dragEvent_.destinationListId;
+    patch.dragDestinationIndex = dragEvent_.destinationIndex;
+  }
   return patch;
 }
 
@@ -371,6 +395,22 @@ std::optional<ScrollPatch> ScrollSync::land(double offsetX, double offsetY) {
 ScrollPatch ScrollSync::requestAnchor(double offsetX, double offsetY) {
   anchorRequestSequence_ += 1;
   return livePatch(offsetX, offsetY);
+}
+
+void ScrollSync::setStartReachedEnabled(bool enabled) {
+  hasStartReachedEnabled_ = true;
+  startReachedEnabled_ = enabled;
+}
+
+void ScrollSync::setEndReachedEnabled(bool enabled) {
+  hasEndReachedEnabled_ = true;
+  endReachedEnabled_ = enabled;
+}
+
+void ScrollSync::issueDragEvent(DragEvent event) {
+  dragEvent_ = std::move(event);
+  dragEventSequence_ = std::max(mounted_.dragEventSequence, dragEventSequence_) + 1;
+  dragEventPending_ = true;
 }
 
 bool ScrollSync::isCurrentUserScrolled() const {

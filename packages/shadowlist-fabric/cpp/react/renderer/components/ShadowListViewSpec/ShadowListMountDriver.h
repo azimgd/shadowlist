@@ -85,6 +85,19 @@ public:
    */
   bool tick();
 
+  /*
+   * The host gave up an animated scroll command on its way, on the UI thread. JS unmounts the
+   * rows it mounted at the command's target.
+   */
+  void releaseSeed();
+
+  /*
+   * Ask JS to mount the rows around index for a scroll command to an offset, whose rows it
+   * cannot know, and to answer with a new mountedGeneration. Called in a commit, after
+   * beginCommit.
+   */
+  void requestSeed(std::size_t index);
+
   /* Sent ranges and paced steps still waiting for the renderer, excluding viewability timers. */
   bool isPending() const {
     std::lock_guard<std::mutex> lock(mutex_);

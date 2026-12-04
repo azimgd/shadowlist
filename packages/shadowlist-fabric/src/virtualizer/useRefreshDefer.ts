@@ -29,6 +29,7 @@ interface UseRefreshDeferOptions<RowsT extends Rows> {
 interface UseRefreshDeferResult<RowsT extends Rows> {
   data: RowsT;
   handleRefreshSettle: () => void;
+  handleRefreshPulled: () => void;
 }
 
 type RefreshState<RowsT> =
@@ -163,15 +164,35 @@ export function useRefreshDefer<RowsT extends Rows>({
   }, []);
 
   /*
+   * A pull starts the native spinner by itself, and only the refreshing prop turning false
+   * stops it. An app that never turns the prop on after onRefresh would leave it spinning.
+   * Called after the app's onRefresh. The render it asks for commits with the handler's own
+   * updates, and the effect below then sees whether the prop came on. macOS has no pull.
+   */
+  const pulledRef = useRef(false);
+  const handleRefreshPulled = useCallback(() => {
+    pulledRef.current = true;
+    forceRender();
+  }, []);
+
+  /*
    * Request even when a refresh was too short to mount its native prop. Without a view,
-   * nothing can move and the data can be released immediately.
+   * nothing can move and the data can be released immediately. The same request ends a pulled
+   * refresh the prop never took up: native stops its spinner, and its settle finds nothing
+   * held here.
    */
   useEffect(() => {
+    const pulled = pulledRef.current;
+    pulledRef.current = false;
     if (
       refreshRef.current.phase !== 'ended' &&
       refreshRef.current.phase !== 'endedHeld'
-    )
+    ) {
+      if (pulled && !refreshing && viewRef.current) {
+        Commands.awaitRefreshSettle(viewRef.current);
+      }
       return;
+    }
     refreshRef.current = transitionRefresh(refreshRef.current, {
       type: 'request',
     });
@@ -183,5 +204,5 @@ export function useRefreshDefer<RowsT extends Rows>({
     }
   });
 
-  return { data, handleRefreshSettle };
+  return { data, handleRefreshSettle, handleRefreshPulled };
 }

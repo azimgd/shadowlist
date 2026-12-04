@@ -1,8 +1,11 @@
 import { ShadowListKitAnchorState } from './ShadowListKitAnchorState.js';
 import {
   ShadowListKitCore,
+  awaitShadowListKitLoaded,
+  forgetShadowListKitLoaded,
   isShadowListKitLoaded,
   loadShadowListKit,
+  requireKey,
 } from './ShadowListKitCore.js';
 import { ShadowListKitListCell } from './ShadowListKitListCell.js';
 import type { ShadowListKitListChanges } from './ShadowListKitListChanges.js';
@@ -20,6 +23,28 @@ import { ShadowListKitStickyPinning } from './ShadowListKitStickyPinning.js';
  */
 function wholePixels(size: number): number {
   return Math.ceil(size - 0.01);
+}
+
+/*
+ * The view's border box size along one axis as layout has it, before any transform. A bounding
+ * client rect is in screen pixels: under a scaled ancestor, like a dialog that opens with a
+ * scale, it would give a row a size its content does not fit. A view without a box has no size.
+ */
+function layoutSize(view: HTMLElement, horizontal: boolean): number {
+  const style = getComputedStyle(view);
+  let size = parseFloat(horizontal ? style.width : style.height);
+  if (style.boxSizing !== 'border-box') {
+    size += horizontal
+      ? parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight) +
+        parseFloat(style.borderLeftWidth) +
+        parseFloat(style.borderRightWidth)
+      : parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderBottomWidth);
+  }
+  return Number.isFinite(size) ? size : 0;
 }
 
 /*
@@ -272,6 +297,22 @@ export class ShadowListKitListView extends HTMLElement {
   private pendingAnchor: ShadowListKitAnchorState | null = null;
 
   /*
+   * The row a cross size change holds at the viewport start. share is how far into the row the
+   * viewport starts, as a part of the row's size: a row that wraps to another size keeps the
+   * same part of it at the viewport start. lead is the distance of a viewport that starts above
+   * the row. landed is the offset the list came to rest at. While the list is still there, the
+   * next cross size change holds the same place, which brings a list resized and resized back
+   * to where it was.
+   */
+  private resizeAnchor: {
+    key: string;
+    lead: number;
+    share: number;
+    landed: number;
+  } | null = null;
+  private resizeAnchorAim: number | null = null;
+
+  /*
    * Sees the list's own size and the header, footer and empty view sizes change.
    */
   private readonly resizeObserver = new ResizeObserver((entries) => {
@@ -303,15 +344,29 @@ export class ShadowListKitListView extends HTMLElement {
       if (view) this.resizeObserver.observe(view);
     }
     if (!isShadowListKitLoaded()) {
-      // A failed load reaches the page's error handlers. The next connect tries again.
-      loadShadowListKit().then(() => this.invalidateFrame(), reportError);
+      /*
+       * A failed load reaches the page's error handlers. The list lays out once the module is
+       * there, from this load or from one the page makes after it.
+       */
+      awaitShadowListKitLoaded(this.onLoaded);
+      loadShadowListKit().catch(reportError);
       return;
     }
     this.restorePendingAnchor();
     this.invalidateFrame();
   }
 
+  /*
+   * The module loaded while the list was connected. A saved position that waited for it lands.
+   */
+  private onLoaded = (): void => {
+    if (!this.isConnected) return;
+    this.restorePendingAnchor();
+    this.invalidateFrame();
+  };
+
   disconnectedCallback(): void {
+    forgetShadowListKitLoaded(this.onLoaded);
     this.removeEventListener('scroll', this.onScroll);
     this.gesture.detach();
     this.resizeObserver.disconnect();
@@ -326,7 +381,8 @@ export class ShadowListKitListView extends HTMLElement {
         anchor.offset
       );
     }
-    this.destroyCore();
+    // A callback of a layout pass removed the list. The pass still runs on the core and frees it.
+    if (!this.inLayoutPass) this.destroyCore();
   }
 
   // region Axis
@@ -368,6 +424,18 @@ export class ShadowListKitListView extends HTMLElement {
   scrollStep(value: number): void {
     this.writeOffset(Math.min(Math.max(value, 0), this.maxOffset));
     this.layoutPass();
+  }
+
+  /*
+   * Whether the browser just moved the list back to the end of its content because the viewport
+   * grew along the axis. The reader did not scroll: a list resting at its end is still there.
+   */
+  private get clampedByResize(): boolean {
+    const along = this.horizontal ? this.clientWidth : this.clientHeight;
+    if (this.windowAlong <= 0 || along <= this.windowAlong) return false;
+    const content = this.horizontal ? this.scrollWidth : this.scrollHeight;
+    const offset = this.offset;
+    return offset < this.previousOffset && offset >= content - along - 1;
   }
 
   private scrollPhase(): number {
@@ -616,7 +684,9 @@ export class ShadowListKitListView extends HTMLElement {
     return this.properties.nonAnchorKeys;
   }
   set nonAnchorKeys(value: ReadonlySet<string>) {
-    this.properties.nonAnchorKeys = new Set(value);
+    const keys = new Set(value);
+    for (const key of keys) requireKey(key);
+    this.properties.nonAnchorKeys = keys;
     this.coreOrNull?.setNonAnchorKeys([...this.properties.nonAnchorKeys]);
     this.invalidateFrame();
   }
@@ -895,6 +965,7 @@ export class ShadowListKitListView extends HTMLElement {
   // region Layout
 
   private onScroll = (): void => {
+    if (this.clampedByResize) this.previousOffset = this.offset;
     if (
       Math.abs(this.offset - this.previousOffset) >=
       ShadowListKitCore.OFFSET_MOVED_THRESHOLD
@@ -922,12 +993,15 @@ export class ShadowListKitListView extends HTMLElement {
       if (this.windowAlong > 0 && this.windowCross > 0) {
         if (this.needsFrame || geometryChanged || !this.inBand(this.offset)) {
           this.runPasses();
+          this.landResizeAnchor();
         }
         this.layoutTemplates();
         this.mountCells();
       }
     } finally {
       this.inLayoutPass = false;
+      // The core of a list a callback removed during the pass, which disconnect left to the pass.
+      if (!this.isConnected) this.destroyCore();
     }
     this.dispatchReached();
   }
@@ -996,11 +1070,11 @@ export class ShadowListKitListView extends HTMLElement {
     if (this.horizontal) {
       view.style.height = `${cross}px`;
       view.style.width = 'max-content';
-      return wholePixels(view.getBoundingClientRect().width);
+      return wholePixels(layoutSize(view, true));
     }
     view.style.width = `${cross}px`;
     view.style.height = '';
-    return wholePixels(view.getBoundingClientRect().height);
+    return wholePixels(layoutSize(view, false));
   }
 
   /*
@@ -1184,15 +1258,26 @@ export class ShadowListKitListView extends HTMLElement {
 
   /*
    * Drop all sizes after a cross size change and hold the row at the viewport start, the same
-   * distance into it. The core's own reset holds the first row of its last pass, which can sit
-   * a few rows above. A live window resize resets on every frame and would walk back through
-   * the list.
+   * part of it at the viewport start. The core's own reset holds the first row of its last
+   * pass, which can sit a few rows above. A live window resize resets on every frame and would
+   * walk back through the list. An inverted list resting at its end stays at the end: the rows
+   * below the one at the viewport start change size too, and holding that row would leave the
+   * end behind.
    */
   private resetKeepingPosition(): void {
     const core = this.core;
-    const anchor = core.anchorState(this.offset);
+    const holdsEnd = this.inverted && this.atEndState;
+    const anchor = holdsEnd ? null : this.holdResizeAnchor();
     core.resetKeepingPosition();
-    if (anchor) core.restoreAnchorState(anchor.key, anchor.offset);
+    this.resizeAnchorAim = null;
+    if (holdsEnd) {
+      this.resizeAnchor = null;
+      core.scrollToEnd();
+    } else if (anchor) {
+      // The row has no size at the new cross size yet. The pass that measures it aims again.
+      this.resizeAnchorAim = anchor.aim;
+      core.restoreAnchorState(anchor.key, anchor.aim);
+    }
     for (const cell of this.mounted.values()) cell.resetPlacement();
     this.measuredLow = -1;
     this.measuredHigh = -1;
@@ -1202,6 +1287,71 @@ export class ShadowListKitListView extends HTMLElement {
     this.needsFrame = true;
     this.templatesChanged = true;
     ++this.structureVersion;
+  }
+
+  /*
+   * The row at the viewport start and the place in it to hold through a cross size change.
+   * aim is that place as a distance into the row at the size it has now. Offsets are whole
+   * pixels, so a place read back from the list on every change would drift by the rounding. A
+   * list that has not moved since the last change keeps the place held then.
+   */
+  private holdResizeAnchor(): { key: string; aim: number } | null {
+    const core = this.core;
+    const frame = this.scratchFrame;
+    const held = this.resizeAnchor;
+    // A reset before the passes of the last one ran has nothing new to read.
+    const kept =
+      held &&
+      (this.resizeAnchorAim !== null ||
+        Math.round(this.offset) === held.landed);
+    if (!kept) {
+      this.resizeAnchor = null;
+      const anchor = core.anchorState(this.offset);
+      const index = anchor ? core.indexOfKey(anchor.key) : -1;
+      if (!anchor || index < 0 || !core.rowRect(index, frame)) return null;
+      const size = this.horizontal ? frame[2]! : frame[3]!;
+      const into = Math.max(anchor.offset, 0);
+      this.resizeAnchor = {
+        key: anchor.key,
+        lead: Math.min(anchor.offset, 0),
+        share: size > 0 ? into / size : 0,
+        landed: Math.round(this.offset),
+      };
+      return { key: anchor.key, aim: anchor.offset };
+    }
+    if (this.resizeAnchorAim !== null) {
+      return { key: held.key, aim: this.resizeAnchorAim };
+    }
+    const index = core.indexOfKey(held.key);
+    if (index < 0 || !core.rowRect(index, frame)) {
+      this.resizeAnchor = null;
+      return null;
+    }
+    const size = this.horizontal ? frame[2]! : frame[3]!;
+    return { key: held.key, aim: held.lead + held.share * size };
+  }
+
+  /*
+   * The passes after a cross size change measured the held row. Aim at the same part of it at
+   * its new size and run again, before the browser paints.
+   */
+  private landResizeAnchor(): void {
+    const held = this.resizeAnchor;
+    const aimed = this.resizeAnchorAim;
+    if (!held || aimed === null) return;
+    this.resizeAnchorAim = null;
+    const core = this.core;
+    const frame = this.scratchFrame;
+    const index = core.indexOfKey(held.key);
+    if (index >= 0 && core.rowRect(index, frame)) {
+      const size = this.horizontal ? frame[2]! : frame[3]!;
+      const aim = held.lead + held.share * size;
+      if (Math.abs(aim - aimed) >= 0.5) {
+        core.restoreAnchorState(held.key, aim);
+        this.runPasses();
+      }
+    }
+    held.landed = Math.round(this.offset);
   }
 
   // endregion
@@ -1468,8 +1618,7 @@ export class ShadowListKitListView extends HTMLElement {
       this.styleForMeasure(row, crossSizes[at]!)
     );
     for (let at = 0; at < cells.length; ++at) {
-      const rect = cells[at]!.view.getBoundingClientRect();
-      sizes[at] = wholePixels(this.horizontal ? rect.width : rect.height);
+      sizes[at] = wholePixels(layoutSize(cells[at]!.view, this.horizontal));
     }
   }
 
@@ -1497,8 +1646,8 @@ export class ShadowListKitListView extends HTMLElement {
   }
 
   private measureCell(row: number, cross: number): number {
-    const rect = this.styleForMeasure(row, cross).view.getBoundingClientRect();
-    return wholePixels(this.horizontal ? rect.width : rect.height);
+    const view = this.styleForMeasure(row, cross).view;
+    return wholePixels(layoutSize(view, this.horizontal));
   }
 
   // endregion

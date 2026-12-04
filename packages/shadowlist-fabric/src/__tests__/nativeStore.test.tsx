@@ -526,4 +526,32 @@ describe('selection through the native store', () => {
       ['r7', 'r4'],
     ]);
   });
+
+  it('starts from a controlled selectedKeys the parent kept without rendering again', async () => {
+    const changes: string[][] = [];
+    const ref = createRef<ShadowListCommands>();
+    const selectedKeys = ['r1'];
+    await mount(
+      <ShadowList
+        ref={ref}
+        data={MANY.slice(0, 10)}
+        keyExtractor={keyOf}
+        renderItem={renderSelectable}
+        allowsMultipleSelection
+        selectedKeys={selectedKeys}
+        onSelectionChange={(keys) => changes.push(keys)}
+      />
+    );
+    // The parent turns r3 down by doing nothing, so no render follows.
+    await rowAction('r3', 'select');
+    expect(changes).toEqual([['r1', 'r3']]);
+    expect(ref.current!.getSelectedIndices()).toEqual([1]);
+    await rowAction('r4', 'select');
+    expect(changes).toEqual([
+      ['r1', 'r3'],
+      ['r1', 'r4'],
+    ]);
+    await rowAction('r1', 'deselect');
+    expect(changes[changes.length - 1]).toEqual([]);
+  });
 });

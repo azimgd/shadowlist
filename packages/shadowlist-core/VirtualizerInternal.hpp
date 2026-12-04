@@ -3,6 +3,7 @@
 #include <shadowlist-core/Virtualizer.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 /*
@@ -22,6 +23,44 @@ inline std::pair<double, double> effectiveFallbackSize(const Container& containe
     container.revision.averageRowWidth > 0.0 ? container.revision.averageRowWidth : estimatedWidth,
     container.revision.averageRowHeight > 0.0 ? container.revision.averageRowHeight : estimatedHeight,
   };
+}
+
+/*
+ * Cross size of a cell that spans span of columns tracks. Layout writes it onto the rows and
+ * applyRowSpans compares against it. Both must use this one expression: the same value worked
+ * out another way can differ in its last bit, and a row would look resized on every pass.
+ */
+inline double spanCrossSize(double crossWindow, std::size_t columns, std::size_t span) {
+  double trackSize = crossWindow / static_cast<double>(columns > 0 ? columns : 1);
+  return trackSize * static_cast<double>(span);
+}
+
+/*
+ * Whether a host size can be stored on a row. A size that is not a number would spread into
+ * the offset of every row after it and into the average.
+ */
+inline bool isUsableRowSize(Size size) {
+  return std::isfinite(size.width) && std::isfinite(size.height);
+}
+
+/*
+ * A usable host size with a negative side brought up to zero. Offsets must never run backwards.
+ */
+inline Size clampedRowSize(Size size) {
+  return Size{std::max(0.0, size.width), std::max(0.0, size.height)};
+}
+
+/*
+ * True while a scrollToRow or scrollToStart command waits for this frame or still runs. The
+ * command owns the offset then, and nothing the core starts on its own may replace it.
+ */
+inline bool scrollCommandOwnsOffset(const Container& container) {
+  const ContainerState& state = container.state;
+  if (state.pendingScrollToStart || state.scrollToRowTarget < container.revision.rows.size()) {
+    return true;
+  }
+  return state.operation &&
+         (state.operation->type == OperationType::ScrollToKey || state.operation->type == OperationType::ScrollToStart);
 }
 
 /*

@@ -122,6 +122,8 @@ constexpr MapBuffer::Key ANIMATION_OFFSET = 19;
 constexpr MapBuffer::Key MOUNT_HANDLE = 20;
 constexpr MapBuffer::Key COMMIT_REVISION = 21;
 constexpr MapBuffer::Key COMMAND_PENDING = 22;
+constexpr MapBuffer::Key ANIMATION_JUMPS = 23;
+constexpr MapBuffer::Key ANIMATION_FROM = 24;
 }
 
 /*
@@ -145,6 +147,10 @@ enum ShadowListPatchSlot {
   PATCH_HAS_ANCHOR_REQUEST,
   PATCH_ANCHOR_REQUEST_SEQUENCE,
   PATCH_COMMIT_REVISION,
+  PATCH_HAS_START_REACHED_ENABLED,
+  PATCH_START_REACHED_ENABLED,
+  PATCH_HAS_END_REACHED_ENABLED,
+  PATCH_END_REACHED_ENABLED,
   PATCH_SLOTS,
 };
 #endif
@@ -259,11 +265,15 @@ public:
    * Whether this state holds an offset correction the host has not mounted and the patch
    * is only a scroll report taken before it. Applying it would drop the correction and the
    * content would jump. The rows the correction hides are not acknowledged by the report yet.
-   * The host reports again once it mounts this state.
+   * The host reports again once it mounts this state. Reached flags and a drag event ride
+   * along on every patch and only count when this state does not hold them yet.
    */
   bool awaitsMountBefore(const azimgd::shadowlist::ScrollPatch& patch) const {
     return offsetEnabled_ && concealGeneration_ > patch.report.concealGenerationAck && !patch.offsetEnabled &&
-           !patch.hasCommand && !patch.hasAnchorRequest && !patch.hasStartReachedEnabled && !patch.hasEndReachedEnabled;
+           !patch.hasCommand && !patch.hasAnchorRequest &&
+           (!patch.hasStartReachedEnabled || startReachedEnabled_ == patch.startReachedEnabled) &&
+           (!patch.hasEndReachedEnabled || endReachedEnabled_ == patch.endReachedEnabled) &&
+           (!patch.hasDragEvent || dragEventSequence_ >= patch.dragEventSequence);
   }
 
   /*
@@ -285,7 +295,8 @@ public:
              scrollIndexViewOffset_ == patch.commandViewOffset && scrollIndexAnimated_ == patch.commandAnimated)) &&
            (!patch.hasAnchorRequest || anchorRequestSequence_ == patch.anchorRequestSequence) &&
            (!patch.hasStartReachedEnabled || startReachedEnabled_ == patch.startReachedEnabled) &&
-           (!patch.hasEndReachedEnabled || endReachedEnabled_ == patch.endReachedEnabled);
+           (!patch.hasEndReachedEnabled || endReachedEnabled_ == patch.endReachedEnabled) &&
+           (!patch.hasDragEvent || dragEventSequence_ >= patch.dragEventSequence);
   }
 
   /*
@@ -305,8 +316,11 @@ public:
     mounted.concealGeneration = concealGeneration_;
     mounted.concealGenerationAck = concealGenerationAck_;
     mounted.commandSequence = scrollIndexSequence_;
+    mounted.dragEventSequence = dragEventSequence_;
     mounted.animationSequence = animationTargetSequence_;
     mounted.animationOffset = animationTargetOffset_;
+    mounted.animationJumps = animationJumps_;
+    mounted.animationFrom = animationFrom_;
     mounted.band.low = offsetBandLow_;
     mounted.band.high = offsetBandHigh_;
     return mounted;
@@ -463,6 +477,13 @@ public:
    */
   double animationTargetSequence_{0.0};
   double animationTargetOffset_{0.0};
+
+  /*
+   * Whether that command is far and its animation starts at animationFrom_, close to where it
+   * lands. The view jumps there first, over rows JS mounted for the command.
+   */
+  bool animationJumps_{false};
+  double animationFrom_{0.0};
 
   /*
    * Bumped by the host to ask for the anchor at its offset. The component descriptor answers

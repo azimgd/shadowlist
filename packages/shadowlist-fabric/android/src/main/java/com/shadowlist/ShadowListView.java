@@ -84,6 +84,8 @@ public class ShadowListView extends FrameLayout {
   private static final int STATE_ANIMATION_SEQUENCE = 18;
   private static final int STATE_ANIMATION_OFFSET = 19;
   private static final int STATE_MOUNT_HANDLE = 20;
+  private static final int STATE_ANIMATION_JUMPS = 23;
+  private static final int STATE_ANIMATION_FROM = 24;
 
   private @Nullable StateWrapper mState = null;
   /*
@@ -696,7 +698,19 @@ public class ShadowListView extends FrameLayout {
    */
   public void awaitRefreshSettle() {
     transitionRefresh(RefreshEvent.AWAIT);
+    endPulledRefresh();
     checkRefreshSettle();
+  }
+
+  /*
+   * A pull starts the spinner by itself, before the refreshing prop. When the refresh ended
+   * before that prop mounted, no prop change comes to stop it. JS only asks for the settle once
+   * its refresh ended, so a spinner still on without the prop stops here.
+   */
+  private void endPulledRefresh() {
+    if (mRefreshLayout != null && !refreshInProgress() && mRefreshLayout.isRefreshing()) {
+      mRefreshLayout.setRefreshing(false);
+    }
   }
 
   /*
@@ -816,6 +830,9 @@ public class ShadowListView extends FrameLayout {
 
   public void removeContentViewAt(int index) {
     View child = mContentView.getChildAt(index);
+    if (child != null) {
+      mStickyController.viewWillUnmount(child);
+    }
     if (child instanceof ShadowListTemplateView) {
       ((ShadowListTemplateView)child).setListListeners(null, null);
       mStickyController.invalidateTemplates();
@@ -856,6 +873,14 @@ public class ShadowListView extends FrameLayout {
     }
     boolean handled = super.dispatchTouchEvent(event);
     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+      /*
+       * A drag takes the gesture by intercepting its next event, which then only cancels the
+       * child and never reaches onTouchEvent. A finger lifted right after the pickup would
+       * leave the row held, so the drag gets the end of the gesture here.
+       */
+      if (mDragController.isDragging()) {
+        mDragController.onTouchEvent(event);
+      }
       mTouchedMenuCell = null;
       if (mSwipeClosingTouch) {
         mSwipeClosingTouch = false;
@@ -1327,6 +1352,7 @@ public class ShadowListView extends FrameLayout {
       mapBuffer.getBoolean(STATE_USER_SCROLLED), mapBuffer.getDouble(STATE_SCROLL_PHASE),
       mapBuffer.getDouble(STATE_CONCEAL_GENERATION), mapBuffer.getDouble(STATE_COMMAND_SEQUENCE),
       mapBuffer.getDouble(STATE_ANIMATION_SEQUENCE), mapBuffer.getDouble(STATE_ANIMATION_OFFSET),
+      mapBuffer.getBoolean(STATE_ANIMATION_JUMPS), mapBuffer.getDouble(STATE_ANIMATION_FROM),
       mapBuffer.getDouble(STATE_BAND_LOW), mapBuffer.getDouble(STATE_BAND_HIGH));
     try {
       applyMountedState(mapBuffer, offsetEnabled);
@@ -1430,6 +1456,13 @@ public class ShadowListView extends FrameLayout {
       PixelUtil.toDIPFromPixel(beforeX), PixelUtil.toDIPFromPixel(beforeY), 0.0, PixelUtil.toDIPFromPixel(maxOffsetPx),
       isTouching(), isTouching() || isSettling(), mDragController.ownsScrollOffset());
     if (action == ShadowListScrollSync.ACTION_ANIMATE) {
+      if (mSync.actionJumps()) {
+        // A far command starts close to its target. The jump is ours, like a correction's write.
+        int fromX = Math.round(PixelUtil.toPixelFromDIP((float)mSync.getActionFromX()));
+        int fromY = Math.round(PixelUtil.toPixelFromDIP((float)mSync.getActionFromY()));
+        mSync.arm(PixelUtil.toDIPFromPixel(fromX), PixelUtil.toDIPFromPixel(fromY), false);
+        mScrollView.scrollTo(fromX, fromY);
+      }
       animateCommandTo(mSync.getActionX(), mSync.getActionY());
       return;
     }
@@ -1494,6 +1527,8 @@ public class ShadowListView extends FrameLayout {
     if (mState == null) {
       return;
     }
+    // Every later patch carries the flag. A scroll report built on an older state keeps it.
+    mSync.setStartReachedEnabled(enabled);
     mSync.livePatch(liveOffsetX(), liveOffsetY());
     WritableMap map = mSync.patchMap();
     map.putBoolean("startReachedEnabled", enabled);
@@ -1507,6 +1542,7 @@ public class ShadowListView extends FrameLayout {
     if (mState == null) {
       return;
     }
+    mSync.setEndReachedEnabled(enabled);
     mSync.livePatch(liveOffsetX(), liveOffsetY());
     WritableMap map = mSync.patchMap();
     map.putBoolean("endReachedEnabled", enabled);
@@ -1520,15 +1556,19 @@ public class ShadowListView extends FrameLayout {
 
   // region Scroll commands
 
-  /*
-   * Stop a fling or snap and forget any scroll of ours still waiting for its echo.
-   */
-  void stopMomentum() {
+  private void abortScrollAnimation() {
     if (mScrollView instanceof ReactScrollView) {
       ((ReactScrollView)mScrollView).abortAnimation();
     } else if (mScrollView instanceof ReactHorizontalScrollView) {
       ((ReactHorizontalScrollView)mScrollView).abortAnimation();
     }
+  }
+
+  /*
+   * Stop a fling or snap and forget any scroll of ours still waiting for its echo.
+   */
+  void stopMomentum() {
+    abortScrollAnimation();
     stopSettling();
     mSync.momentumStopped();
   }
@@ -1537,7 +1577,7 @@ public class ShadowListView extends FrameLayout {
    * A scroll command stops any fling or snap. It then can't overwrite the offset the core is
    * about to apply, and reports idle with the command. If a finger is down it stays dragging,
    * and the core lets the drag cancel the command. An animated command first gets the core's
-   * estimate, see animateCommandTo.
+   * estimate, see animateCommandTo. Under a finger it is given up at once.
    */
   void issueScrollCommand(double row, double viewPosition, double viewOffset, boolean animated) {
     emitMomentumEndAfterLand();
@@ -1547,6 +1587,13 @@ public class ShadowListView extends FrameLayout {
     }
     transitionMotion(MotionEventKind.COMMAND_ENDED);
     mSync.issueCommand(row, viewPosition, viewOffset, animated, liveOffsetX(), liveOffsetY(), yielded);
+    if (!yielded && animated) {
+      /*
+       * The finger owns the view. An animated command would otherwise wait for its estimate and
+       * fly once the finger lifted, taking the view from where the drag left it.
+       */
+      mSync.disarm();
+    }
     if (DEBUG_LOG) {
       slLog("java.cmd scroll: index=" + row + " viewPosition=" + viewPosition + " animated=" + animated);
     }
@@ -1571,6 +1618,16 @@ public class ShadowListView extends FrameLayout {
       issueScrollCommand(SCROLL_TO_OFFSET_SLOT, 0.0, offset, true);
       return;
     }
+    /*
+     * Stop any fling or animated scroll first, like a scroll command does. Its next frame would
+     * write its own position over this one.
+     */
+    emitMomentumEndAfterLand();
+    boolean yielded = !isTouching();
+    if (yielded) {
+      stopMomentum();
+    }
+    transitionMotion(MotionEventKind.COMMAND_ENDED);
     // Marked as ours so its frames don't count as user scrolls.
     int offsetPx = (int)PixelUtil.toPixelFromDIP((float)offset);
     int targetX = mHorizontal ? offsetPx : mScrollView.getScrollX();
@@ -1584,6 +1641,14 @@ public class ShadowListView extends FrameLayout {
       }
     } else {
       mScrollView.scrollTo(targetX, targetY);
+      if (yielded) {
+        // The fling is over. Report the list at rest and end its momentum for JS.
+        reportScrollPhase(SCROLL_PHASE_IDLE);
+        if (mMomentumEventSent) {
+          mMomentumEventSent = false;
+          emitScrollEvent(ShadowListScrollEvent.MOMENTUM_END, 0, 0);
+        }
+      }
     }
   }
 
@@ -1627,6 +1692,11 @@ public class ShadowListView extends FrameLayout {
    */
   private void landAnimatedCommand() {
     transitionMotion(MotionEventKind.COMMAND_ENDED);
+    /*
+     * The smooth scroll counts as landed a frame or two before it stops. Stop it here, or its
+     * last frames would report as the user scrolling.
+     */
+    abortScrollAnimation();
     if (mState == null || !mSync.land(liveOffsetX(), liveOffsetY())) {
       return;
     }

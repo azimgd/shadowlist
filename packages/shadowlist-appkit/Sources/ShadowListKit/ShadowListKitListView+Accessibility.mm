@@ -438,6 +438,9 @@ static NSAccessibilityActionName const SHADOWLIST_KIT_SCROLL_TO_VISIBLE_ACTION =
   [self userSelectOnlyKeys:keys];
 }
 
+/*
+ * Whether a row shows in the viewport, clear of the pinned views that cover its ends.
+ */
 - (BOOL)isRowOnScreen:(std::size_t)row
 {
   if (row >= _driver.getRowCount()) {
@@ -448,6 +451,16 @@ static NSAccessibilityActionName const SHADOWLIST_KIT_SCROLL_TO_VISIBLE_ACTION =
   NSRect visible = NSMakeRect(
     NSMinX(bounds) + inset.left, NSMinY(bounds) + inset.top, NSWidth(bounds) - inset.left - inset.right,
     NSHeight(bounds) - inset.top - inset.bottom);
+  CGFloat startCover = 0;
+  CGFloat endCover = 0;
+  [self pinnedCoverOfRow:row start:&startCover end:&endCover];
+  if (_horizontal) {
+    visible.origin.x += startCover;
+    visible.size.width = MAX(0, visible.size.width - startCover - endCover);
+  } else {
+    visible.origin.y += startCover;
+    visible.size.height = MAX(0, visible.size.height - startCover - endCover);
+  }
   ShadowListKitListCell *cell = [self accessibilityCellOfRow:row];
   NSRect rect = cell ? cell.frame : [self rowRect:row];
   return NSIntersectsRect([_contentView convertRect:rect toView:self], visible);

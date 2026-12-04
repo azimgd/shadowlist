@@ -353,6 +353,11 @@ final class ShadowListDragController {
     boardDidPickUp(view);
 
     mView.setInnerScrollEnabled(false);
+    /*
+     * A child may have told this list not to intercept, like a scroll view whose fling the touch
+     * stopped. The drag takes the gesture by intercepting, so that request ends here.
+     */
+    mView.requestDisallowInterceptTouchEvent(false);
     // An outer scroll view, such as a board's horizontal one, must not take the held row's
     // gesture. The request travels up every ancestor and Android clears it when the gesture ends.
     setAncestorsMayIntercept(false);

@@ -85,7 +85,10 @@ internal class ShadowListKitDragBoard private constructor() {
     if (home.get() !== list) return false
     val fingerX = fingerWindowX
     val fingerY = fingerWindowY
-    val hovered = hitList(list.rootView, fingerX.toInt(), fingerY.toInt())?.takeIf {
+    // The finger is a point on the screen. hitList compares it with rects in the window's root.
+    val root = list.rootView
+    root.getLocationOnScreen(location)
+    val hovered = hitList(root, (fingerX - location[POINT_X]).toInt(), (fingerY - location[POINT_Y]).toInt())?.takeIf {
       it.reorderEnabled &&
         !it.isSectioned
     }

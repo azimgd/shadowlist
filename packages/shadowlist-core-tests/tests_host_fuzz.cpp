@@ -440,6 +440,7 @@ TEST(fuzz_kit_grids_and_horizontal_lists_hold_through_changes_and_resizes) {
       } else {
         episode.reach("resize across");
         std::vector<ScreenRow> before = visibleRows(host);
+        double sizeBefore = before.empty() ? 0.0 : host.driver.getExtentAt(host.driver.indexOfKey(before.front().key));
         host.boundsCross =
           host.boundsCross == WINDOW_WIDTH ? WINDOW_WIDTH - 60.0 - pickPercent(host.rng) : WINDOW_WIDTH;
         host.note("across -> " + std::to_string(host.boundsCross) + " off=" + std::to_string(host.offset));
@@ -448,16 +449,18 @@ TEST(fuzz_kit_grids_and_horizontal_lists_hold_through_changes_and_resizes) {
           host.failWith("resize across never settled");
         }
         rest(host);
-        // The viewport stays as far into the row at its start as it was. A grid holds one track.
+        // The same share of the row at the viewport start stays above it. A grid holds one track.
         if (before.empty() || host.getColumns() > 1) {
           continue;
         }
         const ScreenRow& row = before.front();
+        double sizeAfter = host.driver.getExtentAt(host.driver.indexOfKey(row.key));
+        double expected = row.screen < 0.0 && sizeBefore > 0.0 ? row.screen * sizeAfter / sizeBefore : row.screen;
         double after = screenOf(host, row.key);
-        if (std::fabs(after - row.screen) > FUZZ_TOLERANCE && !isHoldClamped(host, row.key, row.screen)) {
+        if (std::fabs(after - expected) > FUZZ_TOLERANCE && !isHoldClamped(host, row.key, expected)) {
           host.failWith(
-            "resize across: row " + row.key + " moved from " + std::to_string(row.screen) + " to " +
-            std::to_string(after));
+            "resize across: row " + row.key + " at " + std::to_string(row.screen) + " moved to " +
+            std::to_string(after) + ", not " + std::to_string(expected));
         }
       }
     }

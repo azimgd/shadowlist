@@ -406,6 +406,26 @@ final class SectionsTests: XCTestCase {
     XCTAssertEqual(harness.list.rectForItem(at: 0).minY, 40, accuracy: 0.01)
   }
 
+  func testAnArrowStopsTheItemBelowThePinnedSectionHeader() throws {
+    let harness = makeHarness()
+    let list = harness.list
+    list.contentOffset = CGPoint(x: 0, y: 1000)
+    harness.layout()
+    list.selectItem(at: 21, animated: false)
+    // The item above starts over the viewport, in the pinned header's section.
+    list.shadowListKit_pressKey(Key.up.characters, keyCode: Key.up.code, modifierFlags: [.function])
+    harness.layout()
+    XCTAssertEqual(Array(list.selectedIndices), [20])
+    XCTAssertEqual(title(of: pinned(list)), "Section 2")
+    XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: 20)), 30, accuracy: 0.5)
+    // The next one is the last of the section before, under that section's header.
+    list.shadowListKit_pressKey(Key.up.characters, keyCode: Key.up.code, modifierFlags: [.function])
+    harness.layout()
+    XCTAssertEqual(Array(list.selectedIndices), [19])
+    XCTAssertEqual(title(of: pinned(list)), "Section 1")
+    XCTAssertEqual(try XCTUnwrap(harness.screenY(ofItem: 19)), 30, accuracy: 0.5)
+  }
+
   func testAHorizontalHeaderViewTakesItsWidth() {
     let header = NSView(frame: NSRect(x: 0, y: 0, width: 80, height: 10))
     let harness = ListHarness(source: SizedTestSource(count: 20), size: NSSize(width: 480, height: 320)) {

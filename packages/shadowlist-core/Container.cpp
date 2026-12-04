@@ -380,6 +380,10 @@ void Container::dispatchObservers() {
 }
 
 bool Container::hasPendingCommand() const {
+  // A request made before any row exists waits for rows, not for frames.
+  if (revision.rows.empty()) {
+    return state.operation.has_value();
+  }
   return state.operation.has_value() || state.pendingScrollToEnd || state.pendingScrollToStart ||
          state.scrollToRowTarget != UNDEFINED_INDEX;
 }
@@ -560,10 +564,11 @@ IndexRange Container::getViewableIndices(const ViewableRule& rule) const {
 }
 
 void Container::setPredictedSize(const std::string& key, Size size) {
-  if (key.empty()) {
+  // A size that is not a number is no prediction. A negative side counts as zero.
+  if (key.empty() || !std::isfinite(size.width) || !std::isfinite(size.height)) {
     return;
   }
-  state.predictedSizes[key] = size;
+  state.predictedSizes[key] = Size{std::max(0.0, size.width), std::max(0.0, size.height)};
 }
 
 bool Container::hasTrustedSize(std::size_t index) const {

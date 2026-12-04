@@ -58,6 +58,10 @@ enum OutSlot {
   OUT_ANCHOR_REQUEST_SEQUENCE,
   OUT_FRAME_LANDED,
   OUT_COMMIT_REVISION,
+  OUT_HAS_START_REACHED_ENABLED,
+  OUT_START_REACHED_ENABLED,
+  OUT_HAS_END_REACHED_ENABLED,
+  OUT_END_REACHED_ENABLED,
   OUT_SLOTS,
 };
 
@@ -104,6 +108,10 @@ void writePatch(
   more[OUT_ANCHOR_REQUEST_SEQUENCE - OUT_COMMAND_VIEW_OFFSET] = patch.anchorRequestSequence;
   more[OUT_FRAME_LANDED - OUT_COMMAND_VIEW_OFFSET] = frameLanded ? 1.0 : 0.0;
   more[OUT_COMMIT_REVISION - OUT_COMMAND_VIEW_OFFSET] = static_cast<double>(patch.report.commitRevision);
+  more[OUT_HAS_START_REACHED_ENABLED - OUT_COMMAND_VIEW_OFFSET] = patch.hasStartReachedEnabled ? 1.0 : 0.0;
+  more[OUT_START_REACHED_ENABLED - OUT_COMMAND_VIEW_OFFSET] = patch.startReachedEnabled ? 1.0 : 0.0;
+  more[OUT_HAS_END_REACHED_ENABLED - OUT_COMMAND_VIEW_OFFSET] = patch.hasEndReachedEnabled ? 1.0 : 0.0;
+  more[OUT_END_REACHED_ENABLED - OUT_COMMAND_VIEW_OFFSET] = patch.endReachedEnabled ? 1.0 : 0.0;
   env->SetDoubleArrayRegion(out, OUT_COMMAND_VIEW_OFFSET, OUT_SLOTS - OUT_COMMAND_VIEW_OFFSET, more);
 }
 
@@ -161,6 +169,8 @@ JNIEXPORT void JNICALL SL_SCROLL_SYNC_JNI(nativeBeginMount)(
   jdouble commandSequence,
   jdouble animationSequence,
   jdouble animationOffset,
+  jboolean animationJumps,
+  jdouble animationFrom,
   jdouble bandLow,
   jdouble bandHigh) {
   Peer* peer = peerOf(handle);
@@ -183,6 +193,8 @@ JNIEXPORT void JNICALL SL_SCROLL_SYNC_JNI(nativeBeginMount)(
   mounted.commandSequence = commandSequence;
   mounted.animationSequence = animationSequence;
   mounted.animationOffset = animationOffset;
+  mounted.animationJumps = animationJumps == JNI_TRUE;
+  mounted.animationFrom = animationFrom;
   mounted.band.low = bandLow;
   mounted.band.high = bandHigh;
   peer->sync.beginMount(mounted, peer->liveScroll);
@@ -227,6 +239,18 @@ JNIEXPORT jint JNICALL SL_SCROLL_SYNC_JNI(nativeCorrection)(
   slots[OUT_ACTION_PRESERVE_MOMENTUM - OUT_ACTION_KIND] = action.preserveMomentum ? 1.0 : 0.0;
   env->SetDoubleArrayRegion(out, OUT_ACTION_KIND, OUT_COMMAND_VIEW_OFFSET - OUT_ACTION_KIND, slots);
   return static_cast<jint>(action.kind);
+}
+
+JNIEXPORT jboolean JNICALL SL_SCROLL_SYNC_JNI(nativeActionJumps)(JNIEnv*, jclass, jlong handle) {
+  return peerOf(handle)->action.jumps ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jdouble JNICALL SL_SCROLL_SYNC_JNI(nativeActionFromX)(JNIEnv*, jclass, jlong handle) {
+  return peerOf(handle)->action.fromX;
+}
+
+JNIEXPORT jdouble JNICALL SL_SCROLL_SYNC_JNI(nativeActionFromY)(JNIEnv*, jclass, jlong handle) {
+  return peerOf(handle)->action.fromY;
 }
 
 JNIEXPORT void JNICALL SL_SCROLL_SYNC_JNI(nativeWillWrite)(JNIEnv*, jclass, jlong handle) {
@@ -343,6 +367,15 @@ JNIEXPORT jboolean JNICALL SL_SCROLL_SYNC_JNI(nativeIsLanding)(JNIEnv*, jclass, 
 JNIEXPORT void JNICALL SL_SCROLL_SYNC_JNI(
   nativeRequestAnchor)(JNIEnv* env, jclass, jlong handle, jdouble offsetX, jdouble offsetY, jdoubleArray out) {
   writePatch(env, out, peerOf(handle)->sync.requestAnchor(offsetX, offsetY), true, false);
+}
+
+JNIEXPORT void JNICALL
+SL_SCROLL_SYNC_JNI(nativeSetStartReachedEnabled)(JNIEnv*, jclass, jlong handle, jboolean enabled) {
+  peerOf(handle)->sync.setStartReachedEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL SL_SCROLL_SYNC_JNI(nativeSetEndReachedEnabled)(JNIEnv*, jclass, jlong handle, jboolean enabled) {
+  peerOf(handle)->sync.setEndReachedEnabled(enabled == JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL SL_SCROLL_SYNC_JNI(nativeIsCurrentUserScrolled)(JNIEnv*, jclass, jlong handle) {

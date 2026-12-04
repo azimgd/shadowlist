@@ -268,21 +268,27 @@ static Class ShadowListKitCellLayerClass(Class base)
 /*
  * Fit the cell's Auto Layout constraints to the cross size. The size along the axis is free.
  * The cell lays out at the cross size first, which lets wrapping text fields take that width.
- * Cells that lay out by hand override this.
+ * Its frame does not bind it during that pass, and it keeps the size it was measured at. A size
+ * it does not fit, like the zero of a new cell, would conflict with content of a fixed size and
+ * its padding, in this pass and in the window's next one for a cell that waits measured and not
+ * yet shown. Cells that lay out by hand override this.
  */
 - (NSSize)sizeThatFits:(NSSize)size
 {
   BOOL horizontal = size.width >= CGFLOAT_MAX / 2;
   NSLayoutConstraint *cross = horizontal ? [self.heightAnchor constraintEqualToConstant:size.height]
                                          : [self.widthAnchor constraintEqualToConstant:size.width];
-  NSSize previous = self.frame.size;
+  NSPoint origin = self.frame.origin;
+  BOOL translates = self.translatesAutoresizingMaskIntoConstraints;
+  self.translatesAutoresizingMaskIntoConstraints = NO;
   cross.active = YES;
-  [self setFrameSize:horizontal ? NSMakeSize(previous.width, size.height) : NSMakeSize(size.width, previous.height)];
   [self layoutSubtreeIfNeeded];
   NSSize fits = self.fittingSize;
   cross.active = NO;
-  [self setFrameSize:previous];
-  return horizontal ? NSMakeSize(fits.width, size.height) : NSMakeSize(size.width, fits.height);
+  fits = horizontal ? NSMakeSize(fits.width, size.height) : NSMakeSize(size.width, fits.height);
+  self.frame = (NSRect){origin, fits};
+  self.translatesAutoresizingMaskIntoConstraints = translates;
+  return fits;
 }
 
 - (void)setHighlighted:(BOOL)highlighted

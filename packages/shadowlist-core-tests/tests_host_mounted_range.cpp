@@ -366,6 +366,72 @@ TEST(mount_driver_says_a_scroll_command_landed) {
   CHECK(!host.driver.isPending());
 }
 
+TEST(mount_driver_sends_the_screen_again_to_a_renderer_that_dropped_it_for_a_command) {
+  MountHost host(1000, {0, 20});
+  host.apply(*host.commit(MountedRange{0, 3}));
+  // The view jumped, and the range for its rows is in flight.
+  auto jumped = host.commit(MountedRange{500, 503});
+  CHECK(jumped.has_value());
+  CHECK(host.driver.isPending());
+  // A scroll command came first for the renderer: a new generation on the range it had.
+  host.basis.generation = 1;
+  host.basis.seedPending = true;
+  auto again = host.commit();
+  CHECK(again.has_value());
+  CHECK(!again->landed);
+  CHECK_EQ(again->generation, std::uint64_t{1});
+  CHECK(again->range.low <= 500 && again->range.high >= 503);
+  host.apply(*again);
+  // A range that holds the screen gets nothing, and a report from before the command is no landing.
+  host.basis.generation = 2;
+  CHECK(!host.commit().has_value());
+  CHECK(!host.driver.isPending());
+}
+
+TEST(mount_driver_releases_the_rows_of_a_command_the_host_gave_up) {
+  MountHost host(1000, {0, 20});
+  host.apply(*host.commit(MountedRange{0, 3}));
+  // Without a command's rows there is nothing to release.
+  CHECK(!host.driver.releaseSeed().has_value());
+  host.basis.generation = 1;
+  host.basis.seedPending = true;
+  host.commit();
+  auto released = host.driver.releaseSeed();
+  CHECK(released.has_value());
+  CHECK(released->landed && released->released);
+  CHECK_EQ(released->generation, std::uint64_t{1});
+  // A range sent before the renderer dropped the rows says it too.
+  auto moved = host.commit(MountedRange{40, 43});
+  CHECK(moved.has_value());
+  CHECK(moved->released);
+  host.apply(*moved);
+  host.basis.seedPending = false;
+  auto later = host.commit(MountedRange{80, 83});
+  CHECK(later.has_value());
+  CHECK(!later->released);
+}
+
+TEST(mount_driver_asks_for_the_rows_of_a_command_until_the_renderer_answers) {
+  MountHost host(1000, {0, 20});
+  host.apply(*host.commit(MountedRange{0, 3}));
+  MountMessage request = host.driver.requestSeed(500);
+  CHECK(request.landed);
+  CHECK_EQ(request.seedIndex, std::size_t{500});
+  CHECK_EQ(request.generation, std::uint64_t{0});
+  // A range sent before the answer asks again: it may replace the request before it is read.
+  auto moved = host.commit(MountedRange{40, 43});
+  CHECK(moved.has_value());
+  CHECK_EQ(moved->seedIndex, std::size_t{500});
+  host.apply(*moved);
+  // The renderer answers with a new generation.
+  host.basis.generation = 1;
+  host.basis.seedPending = true;
+  host.commit();
+  auto later = host.commit(MountedRange{80, 83});
+  CHECK(later.has_value());
+  CHECK_EQ(later->seedIndex, UNDEFINED_INDEX);
+}
+
 TEST(an_initial_range_starts_at_the_first_row) {
   checkRange(initialMountedRange(1000, 20, false, UNDEFINED_INDEX, DEFAULT_OVERSCAN_ROWS, 0.0), 0, 20);
   checkRange(initialMountedRange(5, 20, false, UNDEFINED_INDEX, DEFAULT_OVERSCAN_ROWS, 0.0), 0, 4);

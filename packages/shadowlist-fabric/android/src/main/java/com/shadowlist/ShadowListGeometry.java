@@ -50,6 +50,14 @@ final class ShadowListGeometry {
   }
 
   /*
+   * Position of the pinned section header among the first count offsets, the last one at or
+   * above the offset, or -1 when no section is active.
+   */
+  static int pinnedSectionPosition(double[] offsets, int count, double offset) {
+    return nativePinnedSectionPosition(offsets, count, offset);
+  }
+
+  /*
    * The snap offset nearest to target. Offsets are rounded to whole pixels first.
    */
   static int nearestSnapOffsetPx(float[] offsetsPx, int count, int targetPx) {
@@ -91,6 +99,7 @@ final class ShadowListGeometry {
   private static native void nativeStickyTranslations(double[] slots);
   private static native double
   nativeSectionOverlayTranslation(double[] offsets, double[] sizes, int count, double offset);
+  private static native int nativePinnedSectionPosition(double[] offsets, int count, double offset);
   private static native int nativeNearestSnapOffsetPx(float[] offsetsPx, int count, int targetPx);
   private static native double
   nativePageScrollTarget(double offset, double windowAlong, double maxOffset, int direction);

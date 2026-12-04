@@ -219,6 +219,7 @@ static bool SLSameSwipeActions(const std::vector<Action>& a, const std::vector<A
  */
 @implementation ShadowListCellView {
   RCTUIView *_contentView;
+  BOOL _ownHidden;
 #if !TARGET_OS_OSX
   UIPanGestureRecognizer *_swipePan;
   UITapGestureRecognizer *_swipeTap;
@@ -271,6 +272,7 @@ static bool SLSameSwipeActions(const std::vector<Action>& a, const std::vector<A
 {
   [self.layer removeAllAnimations];
   self.transform = CGAffineTransformIdentity;
+  self.underPinnedCopy = NO;
   self.hidden = NO;
   self.layer.shadowOpacity = 0.0;
   self.layer.shadowPath = nil;
@@ -286,6 +288,20 @@ static bool SLSameSwipeActions(const std::vector<Action>& a, const std::vector<A
   _swipeAccessibilityActions = nil;
 #endif
   [super prepareForRecycle];
+}
+
+- (void)setUnderPinnedCopy:(BOOL)underPinnedCopy
+{
+  if (underPinnedCopy != _underPinnedCopy) {
+    _underPinnedCopy = underPinnedCopy;
+    [super setHidden:underPinnedCopy || _ownHidden];
+  }
+}
+
+- (void)setHidden:(BOOL)hidden
+{
+  _ownHidden = hidden;
+  [super setHidden:hidden || _underPinnedCopy];
 }
 
 - (void)updateProps:(const Props::Shared&)props oldProps:(const Props::Shared&)oldProps

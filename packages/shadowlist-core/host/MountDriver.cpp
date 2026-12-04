@@ -13,20 +13,54 @@ void MountDriver::setBasis(const MountedBasis& basis) {
   if (basis.generation != basis_.generation) {
     /*
      * The renderer rebuilt its range. A range in flight was built on the old one and the
-     * renderer drops it. A report held back for it would trim the new range to the old screen.
+     * renderer drops it. A report held back for it would trim a range the renderer built itself
+     * to the old screen. A range it kept must still hold the screen: the dropped range may have
+     * been the last one a view at rest gets, so the newest measured rows go through again.
      */
     pending_ = false;
     target_.reset();
     step_.reset();
-    report_.reset();
+    released_ = false;
+    seedIndex_ = UNDEFINED_INDEX;
+    if (basis.sequence == 0) {
+      report_.reset();
+    } else if (!report_) {
+      report_ = previousMeasured_;
+    }
+    reportCarried_ = report_.has_value();
   } else if (pending_ && basis.sequence >= pendingSequence_) {
     pending_ = false;
+  }
+  if (!basis.seedPending) {
+    released_ = false;
   }
   basis_ = basis;
 }
 
 void MountDriver::reportMeasured(const MountedRange& measured) {
   report_ = measured;
+  reportCarried_ = false;
+}
+
+std::optional<MountMessage> MountDriver::releaseSeed() {
+  if (!basis_.seedPending) {
+    return std::nullopt;
+  }
+  released_ = true;
+  MountMessage message;
+  message.landed = true;
+  message.released = true;
+  message.generation = basis_.generation;
+  return message;
+}
+
+MountMessage MountDriver::requestSeed(std::size_t index) {
+  seedIndex_ = index;
+  MountMessage message;
+  message.landed = true;
+  message.seedIndex = index;
+  message.generation = basis_.generation;
+  return message;
 }
 
 MountedRange MountDriver::currentRange(std::size_t size) const {
@@ -44,6 +78,8 @@ MountMessage MountDriver::message(const KeyList& keys, const MountedRange& range
   message.lowAtStart = range.low == 0;
   message.highAtEnd = range.high == keys.size() - 1;
   message.generation = basis_.generation;
+  message.released = released_;
+  message.seedIndex = seedIndex_;
   message.range = range;
   return message;
 }
@@ -65,7 +101,9 @@ std::optional<MountMessage> MountDriver::process(const KeyList& keys, const Inde
   std::optional<MountMessage> sent;
   if (report_) {
     MountedRange measured = *report_;
+    bool carried = reportCarried_;
     report_.reset();
+    reportCarried_ = false;
     if (!measured.isEmpty() && measured.high < size) {
       std::optional<MountedRange> previousMeasured = previousMeasured_;
       previousMeasured_ = measured;
@@ -96,9 +134,11 @@ std::optional<MountMessage> MountDriver::process(const KeyList& keys, const Inde
           target_ = Target{keys[target.low], keys[target.high], keys[measured.low], keys[measured.high]};
         }
       }
-      if (!sent && basis_.seedPending) {
+      if (!sent && basis_.seedPending && !carried) {
         MountMessage landed;
         landed.landed = true;
+        landed.released = released_;
+        landed.seedIndex = seedIndex_;
         landed.generation = basis_.generation;
         sent = landed;
       }

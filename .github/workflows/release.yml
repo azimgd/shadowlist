@@ -22,11 +22,28 @@ jobs:
             exit 1
           fi
 
+  test-core:
+    needs: check-version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/shadowlist-core-tests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build core tests
+        run: |
+          cmake -S . -B build
+          cmake --build build
+
+      - name: Run core tests
+        run: ctest --test-dir build --output-on-failure
+
+  # The build jobs publish nothing. The publish jobs run once the core tests and both builds pass.
   ios:
     needs: check-version
     runs-on: macos-15
-    env:
-      COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,8 +59,46 @@ jobs:
           -destination 'generic/platform=iOS'
           CODE_SIGNING_ALLOWED=NO build
 
+      # Lints the pod as an install gets it: downloaded from the tag, each platform on its own.
       - name: Lint the podspec
-        run: pod lib lint ShadowListKit.podspec --allow-warnings
+        run: pod spec lint ShadowListKit.podspec --allow-warnings
+
+  android:
+    needs: check-version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/shadowlist-android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+
+      - name: Build ShadowListKit
+        run: ./gradlew --no-daemon --console=plain :ShadowListKit:assembleRelease
+
+  publish-ios:
+    needs: [test-core, ios, android]
+    runs-on: macos-15
+    env:
+      COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
 
       - name: Push to CocoaPods trunk
         run: |
@@ -53,8 +108,9 @@ jobs:
           fi
           pod trunk push ShadowListKit.podspec --allow-warnings
 
-  android:
-    needs: check-version
+  # Maven Central keeps what it is given, so it goes last.
+  publish-android:
+    needs: publish-ios
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -78,9 +134,6 @@ jobs:
       - name: Finalize Android SDK
         run: |
           /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
-
-      - name: Build ShadowListKit
-        run: ./gradlew --no-daemon --console=plain :ShadowListKit:assembleRelease
 
       - name: Publish to Maven Central
         run: |

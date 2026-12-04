@@ -3,6 +3,8 @@
 #include "ShadowListOffsetBand.h"
 #include "ShadowListMountDriver.h"
 
+#include <shadowlist-core/host/ScrollTarget.hpp>
+
 #include <folly/dynamic.h>
 #include <react/renderer/core/ComponentDescriptor.h>
 #include <react/renderer/core/LayoutConstraints.h>
@@ -52,6 +54,40 @@ ShadowListViewShadowNode::ShadowListViewShadowNode(
   const auto& source = static_cast<const ShadowListViewShadowNode&>(sourceShadowNode);
   containerManager_ = source.containerManager_;
   geometryCache_ = source.geometryCache_;
+  committedBasis_ = source.committedBasis_;
+  stateAssigned_ = fragment.state != nullptr;
+}
+
+bool ShadowListViewShadowNode::adoptCommittedState() {
+  auto recent = getMostRecentState();
+  bool assigned = stateAssigned_;
+  stateAssigned_ = false;
+  // A state built on the newest committed one is ahead of it, like a clone's own layout state.
+  bool behind = !assigned && recent && recent != getState() && recent != committedBasis_;
+  committedBasis_ = recent;
+  if (!behind) {
+    return false;
+  }
+  ensureUnsealed();
+  state_ = std::move(recent);
+  return true;
+}
+
+bool ShadowListViewShadowNode::takeLiveScrollReport() {
+  const auto& stateData = getStateData();
+  const auto& liveScroll = stateData.liveScroll_;
+  ShadowListLiveScroll::Report report;
+  if (!liveScroll || !liveScroll->newerReport(stateData.hostSequence_, stateData.offsetEnabled_, report)) {
+    return false;
+  }
+  SHADOWLIST_LOG(
+    "adopt: live report seq=%llu over state seq=%.0f off=(%.1f,%.1f)->(%.1f,%.1f) token=%llu phase=%.0f",
+    static_cast<unsigned long long>(report.sequence), stateData.hostSequence_, stateData.offsetX_, stateData.offsetY_,
+    report.offsetX, report.offsetY, static_cast<unsigned long long>(report.commitToken), report.scrollPhase);
+  ShadowListViewState nextStateData = stateData;
+  nextStateData.applyLiveReport(report);
+  setStateData(std::move(nextStateData));
+  return true;
 }
 
 void ShadowListViewShadowNode::setContainerManager(std::shared_ptr<azimgd::shadowlist::Container> containerManager) {
@@ -72,6 +108,22 @@ std::vector<std::string> ShadowListViewShadowNode::getMountedRowKeys() const {
     }
   }
   return keys;
+}
+
+std::vector<std::size_t> ShadowListViewShadowNode::getMountedRows(const azimgd::shadowlist::Container& core) const {
+  std::vector<std::size_t> rows;
+  rows.reserve(getChildren().size());
+  for (const auto& child : getChildren()) {
+    const auto* props = dynamic_cast<const ShadowListCellViewProps*>(child->getProps().get());
+    if (props && !props->rowKey.empty()) {
+      auto index = core.indexOfKey(props->rowKey);
+      if (index != azimgd::shadowlist::UNDEFINED_INDEX) {
+        rows.push_back(index);
+      }
+    }
+  }
+  std::sort(rows.begin(), rows.end());
+  return rows;
 }
 
 bool ShadowListViewShadowNode::ownsLayoutableChild(const YogaLayoutableShadowNode& child) const {
@@ -138,6 +190,15 @@ void ShadowListViewShadowNode::layout(LayoutContext layoutContext) {
 
   // The commit that held raw pointers to these children is long done. Let them go.
   replacedChildren_.clear();
+
+  /*
+   * React built this clone while JS rendered, and a host update or a correction may have
+   * committed since. The pass then publishes on top of that state, with the live report the
+   * core last ran on.
+   */
+  if (adoptCommittedState()) {
+    takeLiveScrollReport();
+  }
 
   /*
    * Find and measure the header, footer and empty templates.
@@ -378,6 +439,9 @@ void ShadowListViewShadowNode::placeRows(
   }
   concealed.beginPass();
   std::vector<std::uint64_t> stillConcealedTags;
+  // A scroll command moves the view to rows hidden for the place it leaves. They show with it.
+  bool revealAll = geometry.revealConcealedRows;
+  geometry.revealConcealedRows = false;
 
   /*
    * Place each row where the core says. Only touch the rows that moved, the others still
@@ -397,7 +461,7 @@ void ShadowListViewShadowNode::placeRows(
     std::shared_ptr<const facebook::react::Props> nextProps = nullptr;
     if (auto* row = concealed.find(static_cast<std::uint64_t>(tag))) {
       auto& props = row->payload;
-      bool settled = concealed.settle(*row, concealAck, correcting);
+      bool settled = concealed.settle(*row, concealAck, correcting) || revealAll;
       if (
         !settled && previousChild->getProps() != props.sourceProps &&
         previousChild->getProps() != props.concealedProps) {
@@ -554,6 +618,24 @@ void ShadowListViewShadowNode::publishLayoutState(
     stateUpdate.offsetX, stateUpdate.offsetY, stateUpdate.contentWidth, stateUpdate.contentHeight,
     stateUpdate.applyOffset ? 1 : 0, stateUpdate.changed ? 1 : 0);
 
+  /*
+   * JS answered the request for rows at a far command's target. Its rows are this node's
+   * children now, and the command gets its estimate, with a start close to the target when the
+   * rows fill its window. Without them it animates the whole way.
+   */
+  if (
+    geometry.animationWaitSequence > geometry.animationSequence &&
+    getConcreteProps().mountedGeneration != geometry.animationWaitGeneration) {
+    double offset = core.horizontal ? currentStateData.offsetX_ : currentStateData.offsetY_;
+    auto approach =
+      azimgd::shadowlist::commandApproachOffset(core, offset, geometry.animationWaitOffset, getMountedRows(core));
+    geometry.animationSequence = geometry.animationWaitSequence;
+    geometry.animationOffset = geometry.animationWaitOffset;
+    geometry.animationJumps = approach.has_value();
+    geometry.animationFrom = approach.value_or(0.0);
+    geometry.animationWaitSequence = 0.0;
+  }
+
   // A new animated command's estimate, see ShadowListViewGeometryCache::animationSequence.
   bool animationChanged = currentStateData.animationTargetSequence_ != geometry.animationSequence;
   bool commandPending = hasPendingCommand();
@@ -585,6 +667,8 @@ void ShadowListViewShadowNode::publishLayoutState(
     nextStateData.commandPending_ = commandPending;
     nextStateData.animationTargetSequence_ = geometry.animationSequence;
     nextStateData.animationTargetOffset_ = geometry.animationOffset;
+    nextStateData.animationJumps_ = geometry.animationJumps;
+    nextStateData.animationFrom_ = geometry.animationFrom;
     setStateData(std::move(nextStateData));
   }
 
